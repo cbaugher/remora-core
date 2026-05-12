@@ -48,10 +48,18 @@ Remora::Remora(std::shared_ptr<CommsHandler> commsHandler,
 {
 	configHandler = std::make_unique<JsonConfigHandler>(this);
 
+    // JSON may have updated baseFreq/servoFreq via setBaseFreq/setServoFreq.
+    // Sync those values back to the timer objects now, before they are moved into
+    // the threads and started — pruTimer::setFrequency() with timerRunning=false
+    // just updates the frequency field, so the correct rate is used on first startTimer().
+    baseTimer->setFrequency(baseFreq);
+    servoTimer->setFrequency(servoFreq);
+
     updateHeader();
 
-    comms->init();
-    comms->start();
+    // comms->init() and comms->start() are intentionally NOT called here.
+    // On RP2350, comms runs on Core 1; core1_entry() in main.cpp calls them
+    // so that DMA and GPIO IRQs are registered on Core 1's NVIC.
 
     baseThread = std::make_unique<pruThread>("BaseThread");
     baseTimer->setOwner(baseThread.get());
@@ -167,8 +175,7 @@ void Remora::run()
                 fatalErrorHandled = true;
             }
 
-            comms->tasks(); 
-            continue;
+            continue;   // comms->tasks() runs on Core 1; nothing for Core 0 to do here
         }
 
         switch (currentState) {
@@ -195,23 +202,7 @@ void Remora::run()
                 break;
         }
 
-        #ifdef ETH_CTRL
-        if (JsonConfigHandler::new_flash_json)
-        {
-            printf("Checking new configuration file\n");
-            if (configHandler->json_check_length_and_CRC() > 0)
-            {
-                printf("Moving new config file to Flash storage\n");
-                configHandler->store_json_in_flash();
-
-                // force a reset to load new JSON configuration
-                printf("Success. Forcing reboot now...\n");
-                pru_reboot();
-            }
-        }
-        #endif
-
-        comms->tasks();
+        // comms->tasks() runs on Core 1 — not called here
     }
 }
 

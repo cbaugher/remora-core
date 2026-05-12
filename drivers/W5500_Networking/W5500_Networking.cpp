@@ -1,9 +1,13 @@
 #include "W5500_Networking.h"
+#include "json/jsonConfigHandler.h"
+#include "json/crc32.h"
+#include "remora-hal/hal_utils.h"
 
 #ifdef DEBUG
 #include <assert.h>
 #else
-#define assert(expr) ((void)0)  
+#undef assert
+#define assert(expr) ((void)0)
 #endif
 
 /**
@@ -21,10 +25,6 @@ namespace network
     Pin *ptr_csPin = nullptr;
     Pin *ptr_rstPin = nullptr;
 
-    //volatile packet_t ring_buffer[RING_BUFFER_SIZE];
-    volatile uint8_t head = 0;
-    volatile uint8_t tail = 0;
-    volatile uint8_t dropped_packets = 0;    
 
     static ip_addr_t g_ip;
     static ip_addr_t g_mask;
@@ -49,7 +49,31 @@ namespace network
 
         // Set ethernet chip MAC address
         setSHAR(lwip::mac);
+
+#ifndef W5500_CLONE_CHIP
+        // Genuine WIZnet W5500 only: software PHY reset to ensure a clean
+        // autonegotiation state after the MAC address is programmed.
+        //
+        // This must NOT be used with clone chips: wizphy_reset() toggles the
+        // PHYCFGR RST bit with no delay, so the PHY link drops and has not
+        // recovered by the time socket() is called below.  On clone silicon
+        // this causes the MACRAW socket OPEN command to latch at an undefined
+        // status (observed: 0x0c) instead of SOCK_MACRAW (0x42), silently
+        // disabling all Ethernet frame reception.  The hardware RST-pin reset
+        // performed inside wizchip_initialize() above is sufficient for clone
+        // chips and the software reset can be omitted entirely.
+        //
+        // On genuine W5500 we add an explicit PHY link-up poll after the reset
+        // (wizphy_reset itself has no wait) to guarantee link is up before
+        // socket() is called.  Controlled by W5500_CLONE_CHIP in CMakeLists.txt.
         ctlwizchip(CW_RESET_PHY, 0);
+        {
+            uint8_t phy_link;
+            do {
+                if (ctlwizchip(CW_GET_PHYLINK, (void *)&phy_link) == -1) break;
+            } while (phy_link == PHY_LINK_OFF);
+        }
+#endif
 
         // Initialize LWIP in NO_SYS mode
         lwip_init();
@@ -75,7 +99,14 @@ namespace network
 
         if (lwip::retval < 0)
         {
-            printf(" MACRAW socket open failed\n");
+            printf("MACRAW socket open failed, retval=%d\n", (int)lwip::retval);
+        }
+        else
+        {
+            uint8_t sock_status = 0;
+            getsockopt(SOCKET_MACRAW, SO_STATUS, &sock_status);
+            if (sock_status != 0x42)
+                printf("MACRAW socket status unexpected: 0x%02x (expected 0x42)\n", sock_status);
         }
 
         // Set the default interface and bring it up
@@ -84,41 +115,62 @@ namespace network
 
         // initialise UDP and TFTP
         udpServerInit();
-        tftp::IAP_tftpd_init();            
+        tftp::IAP_tftpd_init();
+
     }
 
     void EthernetTasks()
     {
+        static uint32_t idle_ticks = 0;
+        static uint32_t pkt_count  = 0;
+
         getsockopt(SOCKET_MACRAW, SO_RECVBUF, &lwip::pack_len);
 
         if (lwip::pack_len > 0)
         {
+            idle_ticks = 0;
+            pkt_count++;
+
             lwip::pack_len = lwip::recv_lwip(SOCKET_MACRAW, (uint8_t *)lwip::pack, lwip::pack_len);
 
             if (lwip::pack_len)
             {
                 lwip::p = pbuf_alloc(PBUF_RAW, lwip::pack_len, PBUF_POOL);
-                pbuf_take(lwip::p, lwip::pack, lwip::pack_len);
-                free(lwip::pack);
-
-                lwip::pack = static_cast<uint8_t *>(malloc(ETHERNET_MTU));
-            }
-            else
-            {
-                printf(" No packet received\n");
-            }
-
-            if (lwip::pack_len && lwip::p != NULL)
-            {
-                LINK_STATS_INC(link.recv);
-
-                if (lwip::g_netif.input(lwip::p, &lwip::g_netif) != ERR_OK)
+                if (!lwip::p)
                 {
-                    pbuf_free(lwip::p);
+                    printf("[ETH] pbuf_alloc failed\n");
                 }
+                else
+                {
+                    pbuf_take(lwip::p, lwip::pack, lwip::pack_len);
+                    LINK_STATS_INC(link.recv);
+                    if (lwip::g_netif.input(lwip::p, &lwip::g_netif) != ERR_OK)
+                    {
+                        printf("[ETH] netif.input error\n");
+                        pbuf_free(lwip::p);
+                    }
+                }
+                free(lwip::pack);
+                lwip::pack = static_cast<uint8_t *>(malloc(ETHERNET_MTU));
+                if (!lwip::pack)
+                    printf("[ETH] FATAL: pack malloc failed\n");
             }
-            sys_check_timeouts();
         }
+        else
+        {
+            // Heartbeat: print every ~500 k idle polls so we know Core 1 is alive.
+            if (++idle_ticks >= 500000)
+            {
+                idle_ticks = 0;
+                uint8_t sr = getSn_SR(SOCKET_MACRAW);
+                printf("[ETH] idle: %lu pkts so far, sock_sr=0x%02x\n",
+                       (unsigned long)pkt_count, sr);
+            }
+        }
+
+        // sys_check_timeouts must be called every loop in NO_SYS lwIP,
+        // not only when a frame arrives, so ARP/timeout state machines run.
+        sys_check_timeouts();
     }
 
     void udpServerInit(void)
@@ -145,70 +197,59 @@ namespace network
     {
         uint16_t txlen = 0;
         struct pbuf *txBuf;
+        uint32_t exact_hdr = 0;  // exact header to send, forced after pbuf_take
 
-        /*
-        The pre Remora-core port used a ping pong buffer, but this was used throughout the core, which ours doesnt have.
-        instead we'll implement parts of a ring buffer. This doesn't mean the PRU will handle it, just detect it 
-        because the memcpy into the RX Buffer still works on the latest packet. 
-        */ 
+        assert(((uintptr_t)network::ptr_eth_comms->ptrRxData % alignof(rxData_t)) == 0);
+        memcpy((void *)network::ptr_eth_comms->ptrRxData, p->payload, p->len);
 
-        uint8_t next_head = (head + 1) & (RING_BUFFER_SIZE - 1);
-
-        if (next_head == tail) 
+        uint32_t rxHdr = network::ptr_eth_comms->ptrRxData->header;
+        if (rxHdr == Config::pruRead)
         {
-            dropped_packets++;
-            printf("Warning, PRU is dropping packets. Dropped Packets: %d\n", dropped_packets);
-        } 
-        else 
-        {
-            // disabling the actual storage to the ring buffer for now
-            // ring_buffer[head].len = p->len;     // Copy payload into ring slot
-            //memcpy((void *)ring_buffer[head].data, p->payload, std::min((size_t)p->len, sizeof(rxData_t))); // ensures proper alignment to size of rxData_t which is alinged to 32 bytes
-            head = next_head;
-        }
-        
-        // ours will just process the latest entry. Again this doesn't handle the lost packet, parts of the ring buffer is just there to detect it. The PRU will always read the latest packet
-        assert(((uintptr_t)network::ptr_eth_comms->ptrRxData % alignof(rxData_t)) == 0);                   // rxBuffer is aligned to 32bits. Could easily end up in a situation where other platform builds don't respect this
-        memcpy((void *)network::ptr_eth_comms->ptrRxData, p->payload, p->len); 
-
-        //received a PRU request
-        if (network::ptr_eth_comms->ptrRxData->header == Config::pruRead)
-        {       
-            network::ptr_eth_comms->ptrTxData->header = Config::pruData;
+            exact_hdr = Config::pruData;
             txlen = Config::dataBuffSize;
-            network::ptr_eth_comms->flag_new_data();      
+            network::ptr_eth_comms->flag_new_data();
         }
-        else if (network::ptr_eth_comms->ptrRxData->header == Config::pruWrite)
+        else if (rxHdr == Config::pruWrite)
         {
-            network::ptr_eth_comms->ptrTxData->header = Config::pruAcknowledge;
-            txlen = Config::dataBuffSize;   
-            network::ptr_eth_comms->flag_new_data();      
-        }	
+            exact_hdr = Config::pruAcknowledge;
+            txlen = Config::dataBuffSize;
+            network::ptr_eth_comms->flag_new_data();
+        }
+        else
+        {
+            printf("[UDP] unknown hdr=0x%08x\n", rxHdr);
+        }
 
         // allocate pbuf from RAM
         txBuf = pbuf_alloc(PBUF_TRANSPORT, txlen, PBUF_RAM);
+        if (!txBuf) {
+            printf("[UDP] pbuf_alloc failed for reply\n");
+        } else {
+            // Copy tx buffer then force the exact protocol header into the pbuf payload.
+            // This bypasses the Core 0 updateHeader() race: updateHeader() writes
+            // pruData|remoraStatus continuously; if remoraStatus!=0 the header byte
+            // would not match PRU_DATA and LinuxCNC's pru_read would reject the response.
+            pbuf_take(txBuf, (const void*)network::ptr_eth_comms->ptrTxData->txBuffer, txlen);
+            if (exact_hdr)
+                memcpy(txBuf->payload, &exact_hdr, sizeof(exact_hdr));
 
-        // copy the data into the buffer
-        pbuf_take(txBuf, (char*)&network::ptr_eth_comms->ptrTxData->txBuffer, txlen);
+            // Connect to the remote client
+            udp_connect(upcb, addr, port);
 
-        // Connect to the remote client
-        udp_connect(upcb, addr, port);
+            // Send a Reply to the Client
+            err_t send_err = udp_send(upcb, txBuf);
+            if (send_err != ERR_OK)
+                printf("[UDP] udp_send error=%d\n", (int)send_err);
 
-        // Send a Reply to the Client
-        udp_send(upcb, txBuf);
+            // free the UDP connection, so we can accept new clients
+            udp_disconnect(upcb);
 
-        // free the UDP connection, so we can accept new clients
-        udp_disconnect(upcb);
-
-        // Free the p_tx buffer
-        pbuf_free(txBuf);
+            // Free the p_tx buffer
+            pbuf_free(txBuf);
+        }
 
         // Free the p buffer
         pbuf_free(p);
-
-        // since these memory operations are blocking, only update the tail if we reach the end of this function. The idea is that the dropped packets algo above will only cause use issues if the interrupt is refired before this function completes
-        // TODO - see if we can fire an update callback instead to update the tail once Remora has finished processing the data. 
-        tail = (tail + 1) & (RING_BUFFER_SIZE - 1);        
     }
 
     void network_initialize(wiz_NetInfo net_info)
@@ -494,23 +535,30 @@ namespace wiznet
     void wizchip_check(void)
     {
     #if (_WIZCHIP_ == W5100S)
-        /* Read version register */
         if (getVER() != 0x51)
         {
             printf(" ACCESS ERR : VERSION != 0x51, read value = 0x%02x\n", getVER());
-
-            while (1)
-                ;
+            while (1);
         }
     #elif (_WIZCHIP_ == W5500)
-        /* Read version register */
-        if (getVERSIONR() != 0x04)
+        // Retry up to 5 times before halting.  A single bad read is common on
+        // flying-wire setups where SPI signal integrity is marginal; retrying
+        // distinguishes a transient glitch from a genuine chip fault.
+        // On a PCB with short traces this should always pass on the first attempt.
+        uint8_t ver = 0;
+        for (int attempt = 1; attempt <= 5; attempt++)
         {
-            printf(" ACCESS ERR : VERSION != 0x04, read value = 0x%02x\n", getVERSIONR());
-
-            while (1)
-                ;
+            ver = getVERSIONR();
+            if (ver == 0x04)
+            {
+                if (attempt > 1)
+                    printf(" VERSIONR OK on attempt %d\n", attempt);
+                return;
+            }
+            printf(" VERSIONR attempt %d/5: 0x%02x (expected 0x04)\n", attempt, ver);
         }
+        printf(" ACCESS ERR : VERSION != 0x04 after 5 attempts\n");
+        while (1);
     #endif
     }
 
@@ -733,8 +781,58 @@ namespace tftp
         {
             IAP_tftp_cleanup_wr(upcb, args);
             pbuf_free(pkt_buf);
-            JsonConfigHandler::new_flash_json = true;
-            printf("New JSON file detected, uploading\n");          
+            printf("New JSON file detected, storing to flash\n");
+
+            // Process entirely on Core 1 — verify CRC and store to config flash,
+            // then reboot.  This avoids relying on Core 0's run() loop to poll the
+            // new_flash_json flag, which was not reliably executing the check.
+            {
+                json_metadata_t* meta = reinterpret_cast<json_metadata_t*>(
+                    Platform_Config::JSON_upload_start_address);
+
+                uint32_t table[256];
+                crc32::generate_table(table);
+
+                // Length sanity check
+                if (meta->length > (Platform_Config::JSON_upload_end_address -
+                                    Platform_Config::JSON_upload_start_address))
+                {
+                    printf("Config length invalid: %u\n", (unsigned)meta->length);
+                    return;
+                }
+
+                // CRC check
+                int pad = (meta->jsonLength % 4) ? (4 - meta->jsonLength % 4) : 0;
+                const char* json_ptr = reinterpret_cast<const char*>(
+                    Platform_Config::JSON_upload_start_address + metadata_len);
+                uint32_t computed = crc32::update(table, 0xFFFFFFFF, json_ptr,
+                                                  meta->jsonLength + pad);
+                if (computed != meta->crc32)
+                {
+                    printf("Config CRC mismatch: expected=0x%08x got=0x%08x\n",
+                           (unsigned)meta->crc32, (unsigned)computed);
+                    return;
+                }
+
+                printf("CRC OK — erasing config storage\n");
+                unlock_flash();
+                mass_erase_config_storage();
+
+                // Write jsonLength then raw JSON bytes
+                uint32_t jlen = meta->jsonLength;
+                write_to_flash_word(Platform_Config::JSON_storage_start_address, jlen);
+                for (uint32_t i = 0; i < jlen; i++)
+                {
+                    write_to_flash_byte(
+                        Platform_Config::JSON_storage_start_address + 4 + i,
+                        *reinterpret_cast<const uint8_t*>(
+                            Platform_Config::JSON_upload_start_address + metadata_len + i));
+                }
+                lock_flash();   // flushes partial page via flush_write_buffer()
+
+                printf("Config stored — rebooting\n");
+                pru_reboot();
+            }
         }
         else
         {

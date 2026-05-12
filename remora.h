@@ -80,10 +80,13 @@ public:
 
     void run();
 	
-    void setBaseFreq(uint32_t freq) { baseFreq = freq; /* baseThread->setFrequency(freq); */}        // these setters and getters works at init during JSON Config, but not during run time, could use a refactor. Would require a new setter method in pruThread::
-    void setServoFreq(uint32_t freq) { servoFreq = freq; /* servoThread->setFrequency(freq); */}
-    uint32_t getBaseFreq(void) { return baseFreq; /* return baseThread->getFrequency();*/}
-    uint32_t getServoFreq(void) { return servoFreq; /* return servoThread->getFrequency(); */}    
+    // Store freq for now; the Remora constructor syncs it to the timer after JSON loads,
+    // before startTimer() is called. Changing frequency at runtime (after threads are
+    // running) would additionally require pruThread::setFrequency() — not yet implemented.
+    void setBaseFreq(uint32_t freq)  { baseFreq  = freq; }
+    void setServoFreq(uint32_t freq) { servoFreq = freq; }
+    uint32_t getBaseFreq(void)  { return baseFreq; }
+    uint32_t getServoFreq(void) { return servoFreq; }    
     void setStatus(uint8_t status) { remoraStatus = status; }
     uint8_t getStatus() { return remoraStatus; }
 

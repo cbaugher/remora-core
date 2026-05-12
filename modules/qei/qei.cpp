@@ -13,7 +13,17 @@ std::shared_ptr<Module> QEI::create(const JsonObject& config, Remora* instance)
     int dataBit = config["Data Bit"];
     const char* index = config["Enable Index"];
 
+    // Read pin assignments from JSON ("GPn" format, e.g. "GP14")
+    const char* chAStr   = config["ChA Pin"]   | "GP14";
+    const char* chBStr   = config["ChB Pin"]   | "GP15";
+    const char* idxStr   = config["Index Pin"] | "";
+    int chAPin   = atoi(chAStr  + 2);   // skip "GP"
+    int chBPin   = atoi(chBStr  + 2);
+    int indexPin = (idxStr[0] != '\0') ? atoi(idxStr + 2) : -1;
+
     printf("Creating QEI, hardware quadrature encoder interface\n");
+    printf("  ChA=GP%d  ChB=GP%d%s\n", chAPin, chBPin,
+           (indexPin >= 0) ? "  (index enabled)" : "");
 
     int mod;
 
@@ -27,7 +37,7 @@ std::shared_ptr<Module> QEI::create(const JsonObject& config, Remora* instance)
 		mod = GPIO_NOPULL;
 	} else {
 		mod = GPIO_NOPULL;
-	}           
+	}
 
     volatile float* ptrProcessVariable = &instance->getTxData()->processVariable[pv];
 	volatile uint16_t* ptrInputs = &instance->getTxData()->inputs;
@@ -35,11 +45,11 @@ std::shared_ptr<Module> QEI::create(const JsonObject& config, Remora* instance)
     if (!strcmp(index,"True"))
     {
         printf("  Encoder has index\n");
-        return std::make_unique<QEI>(*ptrProcessVariable, *ptrInputs, dataBit, mod);
+        return std::make_unique<QEI>(*ptrProcessVariable, *ptrInputs, dataBit, mod, chAPin, chBPin, indexPin);
     }
     else
     {
-        return std::make_unique<QEI>(*ptrProcessVariable, mod);
+        return std::make_unique<QEI>(*ptrProcessVariable, mod, chAPin, chBPin);
     }
 }
 
@@ -47,25 +57,27 @@ std::shared_ptr<Module> QEI::create(const JsonObject& config, Remora* instance)
 *                METHOD DEFINITIONS                                    *
 ************************************************************************/
 
-QEI::QEI(volatile float &ptrEncoderCount, int modifier) :
+QEI::QEI(volatile float &ptrEncoderCount, int modifier, int chAPin, int chBPin) :
 	ptrEncoderCount(&ptrEncoderCount)
 {
     hasIndex = false;
-    hardware_qei = new Hardware_QEI(hasIndex, modifier);     
+    hardware_qei = new Hardware_QEI(hasIndex, modifier, chAPin, chBPin);
+    hardware_qei->init();
 }
 
-QEI::QEI(volatile float &ptrEncoderCount, volatile uint16_t &ptrData, int bitNumber, int modifier) :
+QEI::QEI(volatile float &ptrEncoderCount, volatile uint16_t &ptrData, int bitNumber, int modifier, int chAPin, int chBPin, int indexPin) :
 	ptrEncoderCount(&ptrEncoderCount),
     ptrData(&ptrData),
     bitNumber(bitNumber)
 {
     hasIndex = true;
-    indexPulse = 100;                             
-	count = 0;								    
-    pulseCount = 0;                               
+    indexPulse = 100;
+	count = 0;
+    pulseCount = 0;
     mask = 1 << bitNumber;
 
-    hardware_qei = new Hardware_QEI(hasIndex, modifier);     
+    hardware_qei = new Hardware_QEI(hasIndex, modifier, chAPin, chBPin, indexPin);
+    hardware_qei->init();
 }
 
 void QEI::update()

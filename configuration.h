@@ -40,7 +40,7 @@ namespace Config {
     // Serial configuration
     constexpr uint32_t pcBaud = 115200;            // UART baudrate
 
-    constexpr uint32_t dataErrMax = 100;
+    constexpr uint32_t dataErrMax = 500;
 
     // SPI configuration
     constexpr uint32_t dataBuffSize = 64;          // Size of SPI receive buffer

@@ -10,7 +10,7 @@
 class CommsHandler : public Module {
 private:
 	std::unique_ptr<CommsInterface> interface;
-	bool data;
+	volatile bool data;  // written by Core 1 comms ISR, read by Core 0 servo thread
 	uint8_t noDataCount;
 	bool status;
 

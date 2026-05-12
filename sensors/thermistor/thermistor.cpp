@@ -30,7 +30,8 @@ float Thermistor::adcValueToTemperature()
 	float t;
 
 	// resistance of the thermistor in ohms
-	float r = this->r2 / ((65536.0F / adcValue) - 1.0F);
+	// 4096.0F = 12-bit ADC full scale (RP2350); original STM32 code used 65536.0F (16-bit)
+	float r = this->r2 / ((4096.0F / adcValue) - 1.0F);
 
 
 	if (this->r1 > 0.0F) r = (this->r1 * r) / (this->r1 - r);

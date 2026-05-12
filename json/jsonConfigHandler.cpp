@@ -2,6 +2,7 @@
 #include "jsonConfigHandler.h"
 #include "../remora.h"
 #include "crc32.h"
+#include <vector>
 
 volatile bool JsonConfigHandler::new_flash_json = false;
 
@@ -102,8 +103,10 @@ uint8_t JsonConfigHandler::readConfigFromSD() {
     int32_t length = f_size(&SDFile);
     printf("JSON config file length = %2ld\n", length);
 
-    __attribute__((aligned(32))) char rtext[length];
-    if(f_read(&SDFile, rtext, length, (UINT *)&bytesread) != FR_OK)
+    // std::vector instead of VLA (char rtext[length]) — VLA is a GCC extension,
+    // stack-allocating a multi-KB config risks overflow on RP2350's 512 KB SRAM split across cores.
+    std::vector<char> rtext(length);
+    if(f_read(&SDFile, rtext.data(), length, (UINT *)&bytesread) != FR_OK)
     {
         printf("JSON config file read FAILURE\n\n");
         f_close(&SDFile);
@@ -111,11 +114,8 @@ uint8_t JsonConfigHandler::readConfigFromSD() {
     }
 
     printf("JSON config file read SUCCESS!\n\n");
-    // put JSON char array into std::string
-    jsonContent.reserve(length + 1);
-    for (int i = 0; i < length; i++) {
-        jsonContent = jsonContent + rtext[i];
-    }
+    // assign() is O(n); the original char-by-char += loop was O(n²) due to repeated string copies.
+    jsonContent.assign(rtext.data(), length);
 
     // Remove comments from next line to print out the JSON config file
     //printf("\n%s\n", jsonContent.c_str());
@@ -146,7 +146,7 @@ uint8_t JsonConfigHandler::readConfigFromFlash() {
     }
     else
     {
-        jsonContent.reserve(jsonLength);
+        jsonContent.resize(jsonLength);
 
 		for (uint32_t i = 0; i < jsonLength; i++)
 		{

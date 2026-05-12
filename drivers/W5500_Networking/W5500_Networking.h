@@ -82,24 +82,13 @@ Without these build flags, this header and the cpp file have been commented out 
 #define SOCKET_MACRAW 0
 #define PORT_LWIPERF 5001
 
-#define RING_BUFFER_SIZE 8   // We used a ring buffer for lost packet detection. Can be 2, 4 or 8 or any multiple above.
-
-// typedef struct {
-//     uint8_t data[sizeof(rxData_t)];
-//     uint16_t len;
-// } packet_t;
-
-namespace network 
+namespace network
 {
     extern CommsInterface *ptr_eth_comms;
-    
+
     extern Pin *ptr_csPin;
     extern Pin *ptr_rstPin;
 
-    //extern volatile packet_t ring_buffer[RING_BUFFER_SIZE];
-    extern volatile uint8_t head;
-    extern volatile uint8_t tail;
-    extern volatile uint8_t dropped_packets;   
 
     void EthernetInit(CommsInterface*, Pin*, Pin*);
 

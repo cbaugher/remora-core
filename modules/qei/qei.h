@@ -26,8 +26,8 @@ class QEI : public Module
 
 	public:
 
-        QEI(volatile float &ptrEncoderCount, int modifier);                                                // for channel A & B
-        QEI(volatile float &ptrEncoderCount, volatile uint16_t &ptrData, int bitNumber, int modifier);     // For channels A & B, and index
+        QEI(volatile float &ptrEncoderCount, int modifier, int chAPin, int chBPin);                                                         // for channel A & B
+        QEI(volatile float &ptrEncoderCount, volatile uint16_t &ptrData, int bitNumber, int modifier, int chAPin, int chBPin, int indexPin); // For channels A & B, and index
 
         static std::shared_ptr<Module> create(const JsonObject& config, Remora* instance);
 		virtual void update(void);
