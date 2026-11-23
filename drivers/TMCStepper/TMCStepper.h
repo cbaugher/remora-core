@@ -1,5 +1,5 @@
 #include <cstdint>
-#include "../SoftwareSerial/softwareSerial.h"
+#include "../SoftwareSerial/SoftwareSerial.h"
 #include "../../../remora-hal/pin/pin.h"
 #include "../SoftwareSPI/SoftwareSPI.h"
 

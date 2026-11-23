@@ -8,7 +8,7 @@
 
 #include "../remora.h"
 #include "module.h"
-#include "../JSON/jsonConfigHandler.h"
+#include "../json/jsonConfigHandler.h"
 
 class ModuleFactory {
 private:
