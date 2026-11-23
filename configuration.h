@@ -14,19 +14,23 @@ namespace Config {
     constexpr uint32_t stepBit = 22;               // Bit location in DDS accum
     constexpr uint32_t stepMask = (1L << stepBit);
 
-    constexpr uint32_t joints = 8;                 // Number of joints
-    constexpr uint32_t variables = 6;              // Number of command values
+    // ---- Packet layout (protocol version 2, 128 bytes) — see data.h ----
+    constexpr uint32_t joints = 8;                 // Number of joints (stepgen)
+    constexpr uint32_t variables = 16;             // Number of host -> board set points
+    constexpr uint32_t processVariables = 12;      // Number of board -> host process variables
+    constexpr uint32_t encoders = 8;               // Number of int32 encoder count slots
+    constexpr uint32_t digitalBits = 32;           // Number of input bits and output bits
 
-    #ifdef ETH_CTRL
-    constexpr uint32_t pruData = 0x64617461;       // "dat_" SPI payload for remora-eth-3.0 component
-    #else
-    constexpr uint32_t pruData = 0x64617400;       // "dat_" SPI payload for latest remora-core SPI component
-    #endif
-    constexpr uint32_t pruRead = 0x72656164;       // "read" SPI payload
-    constexpr uint32_t pruWrite = 0x77726974;      // "writ" SPI payload
-    constexpr uint32_t pruEstop = 0x65737470;      // "estp" SPI payload
-    constexpr uint32_t pruAcknowledge = 0x61636b6e;// "ackn" SPI payload
-    constexpr uint32_t pruErr = 0x6572726f;        // "erro" payload
+    // Packet headers.  These differ from the 64-byte protocol on purpose, so a
+    // host component built for the old layout is rejected at the header check
+    // instead of misreading a 128-byte packet.
+    constexpr uint32_t pruRead  = 0x72643032;      // "rd02" host -> board: request data
+    constexpr uint32_t pruWrite = 0x77723032;      // "wr02" host -> board: new command data
+    constexpr uint32_t pruData  = 0x64743032;      // "dt02" board -> host: data
+    constexpr uint32_t pruAcknowledge = 0x616b3032;// "ak02" board -> host: write acknowledged (Ethernet)
+
+    // Host -> board flags byte
+    constexpr uint8_t flagHostEnable = 0x01;       // host allows outputs to leave their safe state
 
     // IRQ priorities
     constexpr uint32_t baseThreadIrqPriority = 1;
@@ -40,10 +44,13 @@ namespace Config {
     // Serial configuration
     constexpr uint32_t pcBaud = 115200;            // UART baudrate
 
-    constexpr uint32_t dataErrMax = 500;
+    // Communication watchdog: if no valid packet arrives for this long the
+    // board drops to its safe state (PWM safe duty, outputs off, stepgens disabled).
+    constexpr uint32_t commsTimeoutMs = 100;
 
-    // SPI configuration
-    constexpr uint32_t dataBuffSize = 64;          // Size of SPI receive buffer
+    // Packet size (SPI transfer length and UDP payload length)
+    constexpr uint32_t dataBuffSize = 128;
+    constexpr uint32_t crcOffset = dataBuffSize - 4;
 
     
     #ifdef ETH_CTRL

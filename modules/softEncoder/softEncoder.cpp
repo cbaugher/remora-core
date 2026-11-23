@@ -1,86 +1,69 @@
 #include "softEncoder.h"
+#include "../moduleConfig.h"
+
+using namespace ModuleConfig;
 
 /***********************************************************************
-                MODULE CONFIGURATION AND CREATION FROM JSON     
+                MODULE CONFIGURATION AND CREATION FROM JSON
 ************************************************************************/
-std::shared_ptr<Module> SoftEncoder::create(const JsonObject& config, Remora* instance) 
+std::shared_ptr<Module> SoftEncoder::create(const JsonObject& config, Remora* instance)
 {
-    const char* comment = config["Comment"];
-    printf("%s\n",comment);
+    printf("%s\n", strOr(config["Comment"], "Encoder"));
 
-    int pv = config["PV[i]"];
-    const char* pinA = config["ChA Pin"];
-    const char* pinB = config["ChB Pin"];
-    const char* pinI = config["Index Pin"];
-    int dataBit = config["Data Bit"];
-    const char* modifier = config["Modifier"];
-
-    printf("Creating Software Encoder at pins %s and %s\n", pinA, pinB);
-
-    // TODO - this next block is common code across digitalPin, softEncoder and QEI, might be time to create a little DRY helper function. 
-
-    int mod;
-
-	if (!strcmp(modifier, "Open Drain")) {
-		mod = OPENDRAIN;
-	} else if (!strcmp(modifier, "Pull Up")) {
-		mod = PULLUP;
-	} else if (!strcmp(modifier, "Pull Down")) {
-		mod = PULLDOWN;
-	} else if (!strcmp(modifier, "Pull None")) {
-		mod = PULLNONE;
-	} else {
-		mod = NONE;
-	}    
-    
-    volatile float* ptrProcessVariable = &instance->getTxData()->processVariable[pv];
-	volatile uint16_t* ptrInputs = &instance->getTxData()->inputs;
-
-    if (pinI == nullptr || !strcmp(pinI, ""))
-    {
-        return std::make_unique<SoftEncoder>(*ptrProcessVariable, pinA, pinB, mod);
+    // "Encoder[i]" selects the int32 count slot; "PV[i]" accepted for older configs.
+    int slot = config["Encoder[i]"] | (config["PV[i]"] | -1);
+    if (!slotOk("Encoder", "Encoder[i]", slot, Config::encoders)) {
+        return nullptr;
     }
-    else
-    {
+
+    const char* pinA = strOr(config["ChA Pin"], "");
+    const char* pinB = strOr(config["ChB Pin"], "");
+    const char* pinI = strOr(config["Index Pin"], "");
+    int mod = parseModifier(config["Modifier"]);
+
+    printf("Creating Software Encoder at pins %s and %s, slot %d\n", pinA, pinB, slot);
+    if (pinI[0] != '\0') {
         printf("  Encoder has index at pin %s\n", pinI);
-        return std::make_unique<SoftEncoder>(*ptrProcessVariable, *ptrInputs, dataBit, pinA, pinB, pinI, mod);
     }
+
+    return std::make_unique<SoftEncoder>(instance->getTxData()->encoderCount[slot], slot,
+                                         instance->getRxData()->indexEnable, instance->getTxData()->indexLatched,
+                                         pinA, pinB, pinI, mod);
 }
 
 /***********************************************************************
 *                METHOD DEFINITIONS                                    *
 ************************************************************************/
 
-SoftEncoder::SoftEncoder(volatile float &_ptrEncoderCount, std::string _portAndPinChA, std::string _portAndPinChB, int _modifier) :
+SoftEncoder::SoftEncoder(volatile int32_t &_ptrEncoderCount, int slot,
+                         volatile uint8_t &_ptrIndexEnable, volatile uint8_t &_ptrIndexLatched,
+                         std::string _portAndPinChA, std::string _portAndPinChB,
+                         std::string _portAndPinIndex, int _modifier) :
 	ptrEncoderCount(&_ptrEncoderCount),
-	portAndPinChA(_portAndPinChA),
-	portAndPinChB(_portAndPinChB),
-    modifier(_modifier)
-{
-	this->pinA = new Pin(this->portAndPinChA, INPUT, this->modifier);			// create Pin
-    this->pinB = new Pin(this->portAndPinChB, INPUT, this->modifier);			// create Pin
-    this->hasIndex = false;
-	this->count = 0;								                // initialise the count to 0
-}
-
-SoftEncoder::SoftEncoder(volatile float &_ptrEncoderCount, volatile uint16_t &_ptrData, int _bitNumber, std::string _portAndPinChA, std::string _portAndPinChB, std::string _portAndPinIndex, int _modifier) :
-	ptrEncoderCount(&_ptrEncoderCount),
-    ptrData(&_ptrData),
-    bitNumber(_bitNumber),
+    ptrIndexEnable(&_ptrIndexEnable),
+    ptrIndexLatched(&_ptrIndexLatched),
+    mask((uint8_t)(1u << slot)),
 	portAndPinChA(_portAndPinChA),
 	portAndPinChB(_portAndPinChB),
     portAndPinIndex(_portAndPinIndex),
     modifier(_modifier),
-    mask(1 << _bitNumber)
+    state(0),
+    count(0),
+    offset(0),
+    hasIndex(!_portAndPinIndex.empty()),
+    latched(false),
+    lastIndex(false),
+    pinI(nullptr)
 {
-	this->pinA = new Pin(this->portAndPinChA, INPUT, this->modifier);			// create Pin
-    this->pinB = new Pin(this->portAndPinChB, INPUT, this->modifier);			// create Pin
-    this->pinI = new Pin(this->portAndPinIndex, INPUT, this->modifier);		// create Pin
-    this->hasIndex = true;
-    this->indexPulse = (Config::pruBaseFreq / Config::pruServoFreq) * 3;          // output the index pulse for 3 servo thread periods so LinuxCNC sees it
-    this->indexCount = 0;
-	this->count = 0;								                // initialise the count to 0
-    this->pulseCount = 0;                                           // number of base thread periods to pulse the index output    
+	this->pinA = new Pin(this->portAndPinChA, INPUT, this->modifier);
+    this->pinB = new Pin(this->portAndPinChB, INPUT, this->modifier);
+    if (hasIndex) {
+        this->pinI = new Pin(this->portAndPinIndex, INPUT, this->modifier);
+        lastIndex = pinI->get();
+    }
+    // Start from the current pin state so the first update does not count a step.
+    if (pinA->get()) state |= 1;
+    if (pinB->get()) state |= 2;
 }
 
 void SoftEncoder::update()
@@ -105,30 +88,30 @@ void SoftEncoder::update()
 
 	this->state = (s >> 2);
 
-    if (this->hasIndex)                                     // we have an index pin
+    if (hasIndex)
     {
-        // handle index, index pulse and pulse count
-        if (this->pinI->get() && (this->pulseCount == 0))    // rising edge on index pulse
+        bool armed = (*ptrIndexEnable & mask) != 0;
+        bool indexNow = pinI->get();
+        bool rising = indexNow && !lastIndex;
+        lastIndex = indexNow;
+
+        if (!armed)
         {
-            this->indexCount = this->count;                 //  capture the encoder count at the index, send this to linuxCNC for one servo period 
-            *(this->ptrEncoderCount) = this->indexCount;
-            this->pulseCount = this->indexPulse;        
-            *(this->ptrData) |= this->mask;                 // set bit in data source high
+            if (latched) {
+                latched = false;
+                __atomic_fetch_and(ptrIndexLatched, (uint8_t)~mask, __ATOMIC_RELAXED);
+            }
         }
-        else if (this->pulseCount > 0)                      // maintain both index output and encoder count for the latch period
+        else if (!latched && rising)
         {
-            this->pulseCount--;                             // decrement the counter
-        }
-        else
-        {
-            *(this->ptrData) &= ~this->mask;                // set bit in data source low
-            *(this->ptrEncoderCount) = this->count;         // update encoder count
+            // Re-zero at the index and report it with the first re-zeroed count.
+            offset = count;
+            latched = true;
+            __atomic_fetch_or(ptrIndexLatched, mask, __ATOMIC_RELAXED);
         }
     }
-    else
-    {
-        *(this->ptrEncoderCount) = this->count;             // update encoder count
-    }
+
+    *ptrEncoderCount = (int32_t)((uint32_t)count - (uint32_t)offset);
 }
 
 

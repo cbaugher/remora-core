@@ -44,6 +44,10 @@ Remora::Remora(std::shared_ptr<CommsHandler> commsHandler,
 	  baseFreq(baseTimer->getFrequency()),
 	  servoFreq(servoTimer->getFrequency()),
 	  serialFreq(serialTimer ? serialTimer->getFrequency() : 0),
+	  remoraStatus(0),
+	  fatalErrorHandled(false),
+	  outputsSafe(true),
+	  forceSafe(false),
 	  threadsRunning(false)
 {
 	configHandler = std::make_unique<JsonConfigHandler>(this);
@@ -52,8 +56,16 @@ Remora::Remora(std::shared_ptr<CommsHandler> commsHandler,
     // Sync those values back to the timer objects now, before they are moved into
     // the threads and started — pruTimer::setFrequency() with timerRunning=false
     // just updates the frequency field, so the correct rate is used on first startTimer().
+    // The timer may round the frequency to what its hardware can produce; read
+    // it back so modules (e.g. stepgen DDS scaling) use the real thread rate.
     baseTimer->setFrequency(baseFreq);
     servoTimer->setFrequency(servoFreq);
+    baseFreq  = baseTimer->getFrequency();
+    servoFreq = servoTimer->getFrequency();
+
+    comms->setOutputsSafe(&outputsSafe, &forceSafe);
+    comms->setRxData(ptrRxData);
+    comms->setTimeoutCycles((servoFreq * Config::commsTimeoutMs) / 1000u);
 
     updateHeader();
 
@@ -71,8 +83,8 @@ Remora::Remora(std::shared_ptr<CommsHandler> commsHandler,
 
     if (serialTimer) {
         serialThread = std::make_unique<pruThread>("SerialThread");
+        serialTimer->setOwner(serialThread.get());      // before the move — serialTimer is null afterwards
         serialThread->setTimer(std::move(serialTimer));
-        serialTimer->setOwner(serialThread.get());
     }
 
     servoThread->registerModule(comms);
@@ -80,7 +92,10 @@ Remora::Remora(std::shared_ptr<CommsHandler> commsHandler,
 
 void Remora::updateHeader()
 {
-    ptrTxData->header = Config::pruData | remoraStatus;
+    // The header is a fixed value; status travels in its own byte so the
+    // host's header check never depends on the board's error state.
+    ptrTxData->header = Config::pruData;
+    ptrTxData->status = remoraStatus;
 }
 
 void Remora::transitionToState(State newState)
@@ -143,13 +158,17 @@ void Remora::handleRunningState()
 
 void Remora::handleResetState()
 {
-    printf("Resetting rxBuffer\n");
+    // Communication was lost.  Go safe first, then clear the stale commands.
+    outputsSafe = true;
+    printf("Comms lost — outputs to safe state, resetting rxBuffer\n");
     resetBuffer(ptrRxData->rxBuffer, Config::dataBuffSize);
     transitionToState(ST_IDLE);
 }
 
 void Remora::handleSysResetState()
 {
+    forceSafe = true;
+    outputsSafe = true;
     HAL_NVIC_SystemReset();
 }
 
@@ -170,6 +189,8 @@ void Remora::run()
         updateHeader();
 
         if (remoraStatus & 0x80) {
+            forceSafe = true;
+            outputsSafe = true;
             if (!fatalErrorHandled) {
                 printf("Fatal error detected. Halting Remora state machine.\n");
                 fatalErrorHandled = true;

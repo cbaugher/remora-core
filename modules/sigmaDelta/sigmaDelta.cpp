@@ -9,8 +9,14 @@ std::shared_ptr<Module> SigmaDelta::create(const JsonObject& config, Remora* ins
     const char* comment = config["Comment"];
     printf("%s\n", comment);
 
-    int spIndex = config["SP[i]"];
-    const char* pin = config["SD Pin"];
+    int spIndex = config["SP[i]"] | -1;
+    const char* pin = config["SD Pin"] | "";
+
+    if (spIndex < 0 || spIndex >= (int)Config::variables) {
+        printf("Error: Sigma Delta \"SP[i]\" = %d out of range (0..%d). Module not created.\n",
+               spIndex, (int)Config::variables - 1);
+        return nullptr;
+    }
 
     // Get pointer to the setpoint from the Remora instance
     volatile float* ptrSP = &instance->getRxData()->setPoint[spIndex];
@@ -21,10 +27,14 @@ std::shared_ptr<Module> SigmaDelta::create(const JsonObject& config, Remora* ins
     if (config["SD Max"].is<int>()) {
         int SDmax = config["SD Max"];
         printf("Using SD Max=%d\n", SDmax);
-        return std::make_shared<SigmaDelta>(pin, ptrSP, SDmax);
+        auto sd = std::make_shared<SigmaDelta>(pin, ptrSP, SDmax);
+        sd->setSafePointer(instance->getOutputsSafe());
+        return sd;
     } else {
         printf("Using default SD Max\n");
-        return std::make_shared<SigmaDelta>(pin, ptrSP);
+        auto sd = std::make_shared<SigmaDelta>(pin, ptrSP);
+        sd->setSafePointer(instance->getOutputsSafe());
+        return sd;
     }
 }
 
@@ -58,8 +68,8 @@ void SigmaDelta::setSDsetpoint(int newSdSP) {
 }
 
 void SigmaDelta::update() {
-    // Read set point from the data source
-    float newSP = *ptrSP;
+    // Read set point from the data source (0 while the board is safe)
+    float newSP = (ptrSafe && *ptrSafe) ? 0.0f : *ptrSP;
 
     // Scale from 0-100% to 0-SDmax
     int scaledSP = static_cast<int>((newSP / 100.0f) * SDmax);

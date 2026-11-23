@@ -26,6 +26,9 @@ namespace network
     Pin *ptr_rstPin = nullptr;
 
 
+    // Weak default: keep the compiled-in MAC.  The RP2350 HAL overrides this.
+    __attribute__((weak)) void platformMacAddress(uint8_t* /*mac*/) {}
+
     static ip_addr_t g_ip;
     static ip_addr_t g_mask;
     static ip_addr_t g_gateway;
@@ -47,7 +50,10 @@ namespace network
         wiznet::wizchip_initialize();
         wiznet::wizchip_check();
 
-        // Set ethernet chip MAC address
+        // Set ethernet chip MAC address.  The platform may replace the default
+        // with one derived from the chip's unique ID so several boards can
+        // share a network.
+        platformMacAddress(lwip::mac);
         setSHAR(lwip::mac);
 
 #ifndef W5500_CLONE_CHIP
@@ -195,61 +201,43 @@ namespace network
 
     void udp_data_callback(void *arg, struct udp_pcb *upcb, struct pbuf *p, const ip_addr_t *addr, u16_t port)
     {
-        uint16_t txlen = 0;
-        struct pbuf *txBuf;
-        uint32_t exact_hdr = 0;  // exact header to send, forced after pbuf_take
+        // Only whole packets of exactly Config::dataBuffSize bytes are
+        // accepted.  The old code copied p->len bytes straight into rxData,
+        // so any larger datagram on port 27181 overran it.
+        static uint8_t __attribute__((aligned(4))) rxPacket[Config::dataBuffSize];
+        static uint8_t __attribute__((aligned(4))) txPacket[Config::dataBuffSize];
 
-        assert(((uintptr_t)network::ptr_eth_comms->ptrRxData % alignof(rxData_t)) == 0);
-        memcpy((void *)network::ptr_eth_comms->ptrRxData, p->payload, p->len);
+        if (p->tot_len != Config::dataBuffSize ||
+            pbuf_copy_partial(p, rxPacket, Config::dataBuffSize, 0) != Config::dataBuffSize)
+        {
+            pbuf_free(p);
+            return;
+        }
+        pbuf_free(p);
 
-        uint32_t rxHdr = network::ptr_eth_comms->ptrRxData->header;
-        if (rxHdr == Config::pruRead)
+        uint32_t rxHdr = network::ptr_eth_comms->acceptRxPacket(rxPacket);
+        if (rxHdr == 0)
         {
-            exact_hdr = Config::pruData;
-            txlen = Config::dataBuffSize;
-            network::ptr_eth_comms->flag_new_data();
-        }
-        else if (rxHdr == Config::pruWrite)
-        {
-            exact_hdr = Config::pruAcknowledge;
-            txlen = Config::dataBuffSize;
-            network::ptr_eth_comms->flag_new_data();
-        }
-        else
-        {
-            printf("[UDP] unknown hdr=0x%08x\n", rxHdr);
+            // Bad header or CRC: no reply.  The host times out and counts an error.
+            return;
         }
 
-        // allocate pbuf from RAM
-        txBuf = pbuf_alloc(PBUF_TRANSPORT, txlen, PBUF_RAM);
+        uint32_t replyHdr = (rxHdr == Config::pruWrite) ? Config::pruAcknowledge : Config::pruData;
+        network::ptr_eth_comms->buildTxPacket(txPacket, replyHdr);
+        network::ptr_eth_comms->flag_new_data();
+
+        struct pbuf* txBuf = pbuf_alloc(PBUF_TRANSPORT, Config::dataBuffSize, PBUF_RAM);
         if (!txBuf) {
             printf("[UDP] pbuf_alloc failed for reply\n");
-        } else {
-            // Copy tx buffer then force the exact protocol header into the pbuf payload.
-            // This bypasses the Core 0 updateHeader() race: updateHeader() writes
-            // pruData|remoraStatus continuously; if remoraStatus!=0 the header byte
-            // would not match PRU_DATA and LinuxCNC's pru_read would reject the response.
-            pbuf_take(txBuf, (const void*)network::ptr_eth_comms->ptrTxData->txBuffer, txlen);
-            if (exact_hdr)
-                memcpy(txBuf->payload, &exact_hdr, sizeof(exact_hdr));
-
-            // Connect to the remote client
-            udp_connect(upcb, addr, port);
-
-            // Send a Reply to the Client
-            err_t send_err = udp_send(upcb, txBuf);
-            if (send_err != ERR_OK)
-                printf("[UDP] udp_send error=%d\n", (int)send_err);
-
-            // free the UDP connection, so we can accept new clients
-            udp_disconnect(upcb);
-
-            // Free the p_tx buffer
-            pbuf_free(txBuf);
+            return;
         }
+        pbuf_take(txBuf, txPacket, Config::dataBuffSize);
 
-        // Free the p buffer
-        pbuf_free(p);
+        err_t send_err = udp_sendto(upcb, txBuf, addr, port);
+        if (send_err != ERR_OK)
+            printf("[UDP] udp_send error=%d\n", (int)send_err);
+
+        pbuf_free(txBuf);
     }
 
     void network_initialize(wiz_NetInfo net_info)

@@ -5,7 +5,12 @@ std::shared_ptr<Module> AnalogPin::create(const JsonObject& config, Remora* inst
     const char* comment = config["Comment"];    
     printf("%s\n", comment);
 
-    int pv = config["PV[i]"];
+    int pv = config["PV[i]"] | -1;
+    if (pv < 0 || pv >= (int)Config::processVariables) {
+        printf("Error: %s \"PV[i]\" = %d out of range (0..%d). Module not created.\n",
+               "Analog Pin", pv, (int)Config::processVariables - 1);
+        return nullptr;
+    }
     volatile float* ptrProcessVariable = &instance->getTxData()->processVariable[pv];
 	
     const char* pin = config["Pin"];

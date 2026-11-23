@@ -11,6 +11,18 @@
 #define DEFAULT_PWM_PERIOD 100 // 100us
 #define PWMMAX 256
 
+/*
+ * Hardware PWM output.
+ *
+ *   "SP[i]"          set point slot holding the duty cycle in percent (0-100)
+ *   "Period us"      fixed PWM period in microseconds
+ *   "Variable Freq"  "True" to take the period from "Period SP[i]" instead
+ *   "PWM Max"        optional duty limit, 1-256 (256 = 100%)
+ *   "Safe Duty"      duty in percent used while the board is in its safe state
+ *                    (before the host connects, on comms loss, while the host
+ *                    has not enabled outputs).  Default 0.  For a +/-10 V
+ *                    servo command where 50% is 0 V, set 50.
+ */
 class PWM : public Module
 {
 	private:
@@ -19,27 +31,30 @@ class PWM : public Module
 
 		HardwarePWM *hardware_PWM;
 
-        volatile float *ptrPwmPeriod; 	    // pointer to the data source
+        volatile float *ptrPwmPeriod; 	    // pointer to the data source (variable frequency only)
 		volatile float *ptrPwmPulseWidth; 	// pointer to the data source
+        volatile bool  *ptrSafe;            // Remora::outputsSafe
 
-        float pwmPeriod_us;                      // Period (us)
-        float pwmPulseWidth;                // Pulse width (%)
+        float pwmPeriod_us;                 // Period (us)
+        float requestedDuty;                // last duty requested (before clamping)
+        float safeDuty;                     // duty used in the safe state (%)
+        bool  wasSafe;
 
 		bool variable_freq;
 
-		void recalculate_pulsewidth(void);
+		void applyDuty(float duty);
 
 	public:
-		PWM(volatile float&, volatile float&, bool, int, int, std::string);
+		PWM(volatile float* ptrPeriod, volatile float& ptrDuty, volatile bool* ptrSafe,
+		    bool variableFreq, int fixedPeriodUs, int pwmMax, float safeDuty, std::string pin);
 		static std::shared_ptr<Module> create(const JsonObject& config, Remora* instance);
 
 		virtual void update(void);          // Module default interface
 		virtual void slowUpdate(void);      // Module default interface
 
 		void setPwmMax(int);
-		float getPwmPeriod(void);			// getters, primarily for testing
-		float getPwmPulseWidth(void);
-		int getPwmPulseWidth_us(void);
+		float getPwmPeriod(void) { return pwmPeriod_us; }
+		float getPwmPulseWidth(void) { return requestedDuty; }
 };
 
 #endif

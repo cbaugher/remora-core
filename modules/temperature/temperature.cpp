@@ -8,8 +8,13 @@ std::shared_ptr<Module> Temperature::create(const JsonObject& config, Remora* in
     
     printf("%s\n",comment);
 
-    int pv = config["PV[i]"];
-    const char* sensor = config["Sensor"];
+    int pv = config["PV[i]"] | -1;
+    if (pv < 0 || pv >= (int)Config::processVariables) {
+        printf("Error: %s \"PV[i]\" = %d out of range (0..%d). Module not created.\n",
+               "Temperature", pv, (int)Config::processVariables - 1);
+        return nullptr;
+    }
+    const char* sensor = config["Sensor"] | "";
 
     volatile float* ptrProcessVariable = &instance->getTxData()->processVariable[pv];
 

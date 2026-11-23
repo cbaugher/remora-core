@@ -1,130 +1,121 @@
 #include "pwm.h"
+#include "../moduleConfig.h"
 
-#define PID_PWM_MAX 256		// 8 bit resolution
+using namespace ModuleConfig;
 
 /***********************************************************************
-                MODULE CONFIGURATION AND CREATION FROM JSON     
+                MODULE CONFIGURATION AND CREATION FROM JSON
 ************************************************************************/
 std::shared_ptr<Module> PWM::create(const JsonObject& config, Remora* instance)
 {
-    volatile float*     variable_pointers[Config::variables];
+    int sp = config["SP[i]"] | -1;
+    int pwmMax = config["PWM Max"] | 0;
+    const char* pin = strOr(config["PWM Pin"], "");
+    const char* hardware = strOr(config["Hardware PWM"], "True");
+    bool variable_freq = isTrue(config["Variable Freq"]);
+    int period_sp = config["Period SP[i]"] | -1;
+    int period_us = config["Period us"] | DEFAULT_PWM_PERIOD;
+    float safe_duty = config["Safe Duty"] | 0.0f;
 
-    int sp = config["SP[i]"];  // when reading this value off the rx buffer, it will return the duty cycle.  
-    int pwmMax = config["PWM Max"];
-    const char* pin = config["PWM Pin"];
-    const char* hardware = config["Hardware PWM"];
-    const char* variable = config["Variable Freq"]; // by default all PWMs are variable.
-    int period_sp = config["Period SP[i]"];
-    int period_us = config["Period us"];
-
-    //printf("\n%s\n",comment);
     printf("\nCreating PWM at pin %s\n", pin);
 
-    /*printf("SP[i]: %d\n" // Enable debug if needed
-       "PWM Max: %d\n"
-       "PWM Pin: %s\n"
-       "Hardware PWM: %s\n"
-       "Variable Freq: %s\n"
-       "Period SP[i]: %d\n"
-       "Period us: %d\n",
-       sp, pwmMax, pin, hardware, variable, period_sp, period_us);*/
-   
-    // Create pointers for set point variables
-
-    variable_pointers[sp] = &instance->getRxData()->setPoint[sp];  // sp value will store the duty cycle.  
-    variable_pointers[period_sp] = &instance->getRxData()->setPoint[period_sp]; // todo - if this isn't enabled what does it do, see if we can check for errors. 
-    
-    if (!strcmp(hardware, "False")) // Software PWM
-    {
-        printf("Software PWM not yet supported\n");
+    if (!slotOk("PWM", "SP[i]", sp, Config::variables)) {
+        return nullptr;
+    }
+    if (variable_freq && !slotOk("PWM", "Period SP[i]", period_sp, Config::variables)) {
+        return nullptr;
+    }
+    if (!strcmp(hardware, "False")) {
+        printf("Software PWM not yet supported; using hardware PWM\n");
+    }
+    if (safe_duty < 0.0f || safe_duty > 100.0f) {
+        printf("Error: PWM \"Safe Duty\" must be 0-100. Module not created.\n");
+        return nullptr;
     }
 
-    bool variable_freq = !strcmp(variable, "True");
-	return std::make_unique<PWM>(*variable_pointers[period_sp], *variable_pointers[sp], variable_freq, period_us, pwmMax, pin);
+    volatile float* ptrPeriod = variable_freq ? &instance->getRxData()->setPoint[period_sp] : nullptr;
+
+    printf("  SP[%d], period %d us%s, safe duty %.1f%%\n", sp, period_us,
+           variable_freq ? " (variable)" : "", (double)safe_duty);
+
+	return std::make_unique<PWM>(ptrPeriod, instance->getRxData()->setPoint[sp], instance->getOutputsSafe(),
+	                             variable_freq, period_us, pwmMax, safe_duty, pin);
 }
 
 /***********************************************************************
                 METHOD DEFINITIONS
 ************************************************************************/
 
-PWM::PWM(volatile float &_ptrPwmPeriod, volatile float &_ptrPwmPulseWidth, bool _variable_freq, int _fixed_period_us, int _pwmMax, std::string _pin):
-    ptrPwmPeriod(&_ptrPwmPeriod),
-    variable_freq(_variable_freq),
-    ptrPwmPulseWidth(&_ptrPwmPulseWidth),
+PWM::PWM(volatile float* _ptrPwmPeriod, volatile float &_ptrPwmPulseWidth, volatile bool* _ptrSafe,
+         bool _variable_freq, int _fixed_period_us, int _pwmMax, float _safeDuty, std::string _pin) :
+    pin(_pin),
     pwmMax(_pwmMax),
-    pin(_pin)
+    hardware_PWM(nullptr),
+    ptrPwmPeriod(_ptrPwmPeriod),
+    ptrPwmPulseWidth(&_ptrPwmPulseWidth),
+    ptrSafe(_ptrSafe),
+    pwmPeriod_us((float)_fixed_period_us),
+    requestedDuty(_safeDuty),
+    safeDuty(_safeDuty),
+    wasSafe(true),
+    variable_freq(_variable_freq)
 {
-    // set initial period and pulse width
-    if (variable_freq == true)
-    {
+    if (variable_freq && ptrPwmPeriod && *ptrPwmPeriod >= 1.0f) {
         pwmPeriod_us = *ptrPwmPeriod;
     }
-    else 
-    {
-        pwmPeriod_us = _fixed_period_us;    
-    }
-
-    if (pwmPeriod_us < 1)
-    {
+    if (pwmPeriod_us < 1.0f) {
         pwmPeriod_us = DEFAULT_PWM_PERIOD;
     }
 
-    pwmPulseWidth = *ptrPwmPulseWidth;
-
-    setPwmMax(pwmMax);
-    
-    hardware_PWM = new HardwarePWM(pwmPeriod_us, pwmPulseWidth, pin); 
+    // Start at the safe duty — the board is always safe at power-up.
+    hardware_PWM = new HardwarePWM((uint32_t)pwmPeriod_us, safeDuty, pin);
+    applyDuty(safeDuty);
 }
 
-void PWM::setPwmMax(int pwmMax) 
-{ 
-    pwmMax = pwmMax; 
+void PWM::setPwmMax(int max)
+{
+    pwmMax = max;
 }
 
 void PWM::update()
 {
-    if (variable_freq == true) 
-    {    
-        if (*(ptrPwmPeriod) != 0 && (*(ptrPwmPeriod) != pwmPeriod_us))
+    if (variable_freq && ptrPwmPeriod)
+    {
+        float p = *ptrPwmPeriod;
+        if (p >= 1.0f && p != pwmPeriod_us)
         {
-            // PWM period has changed
-            pwmPeriod_us = *(ptrPwmPeriod);
-            hardware_PWM->change_period(pwmPeriod_us);
-            recalculate_pulsewidth();
+            pwmPeriod_us = p;
+            hardware_PWM->change_period((uint32_t)pwmPeriod_us);
+            applyDuty(requestedDuty);
         }
     }
 
-    if (*(ptrPwmPulseWidth) != pwmPulseWidth)
+    bool safe = ptrSafe && *ptrSafe;
+    float duty = safe ? safeDuty : *ptrPwmPulseWidth;
+
+    if (duty != requestedDuty || safe != wasSafe)
     {
-        // PWM duty has changed
-        pwmPulseWidth = *(ptrPwmPulseWidth);
-        recalculate_pulsewidth();
-    } 
+        requestedDuty = duty;
+        wasSafe = safe;
+        applyDuty(duty);
+    }
 }
 
-void PWM::recalculate_pulsewidth(void) 
+void PWM::applyDuty(float duty)
 {
     // clamp the percentage in case LinuxCNC sends something other than 0-100%
-    if (pwmPulseWidth <= 0) 
+    if (!(duty > 0.0f)) duty = 0.0f;        // also catches NaN
+    if (duty > 100.0f)  duty = 100.0f;
+
+    // Optional duty limit, "PWM Max" in 1/256ths
+    if (pwmMax > 0 && pwmMax < PWMMAX)
     {
-        pwmPulseWidth = 0;
-    }
-    if (pwmPulseWidth > 100)
-    {
-        pwmPulseWidth = 100;
+        float maxDuty = ((float)pwmMax / (float)PWMMAX) * 100.0f;
+        if (duty > maxDuty) duty = maxDuty;
     }
 
-    // Convert duty cycle % to us and update in hardware. 
-    // First check if the the duty cycle has exceeded PWM Max 1-256, and substitute the value if so.
-    // pwmPulseWidth and ptrPwmPulseWidth need to keep their values intact or else update method will run continuously.
-
-    if (pwmMax > 0 && (pwmPulseWidth / 100) * PWMMAX > pwmMax)
-    {
-        pwmPulseWidth = ((float)pwmMax / (float)PWMMAX) * 100;
-    }
-    hardware_PWM->change_pulsewidth(pwmPulseWidth);
+    hardware_PWM->change_pulsewidth(duty);
 }
-
 
 void PWM::slowUpdate()
 {

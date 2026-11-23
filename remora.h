@@ -15,7 +15,7 @@
 #include "thread/pruThread.h"
 
 #define MAJOR_VERSION 	2
-#define MINOR_VERSION	0
+#define MINOR_VERSION	1
 #define PATCH			0
 
 class CommsHandler;
@@ -39,7 +39,7 @@ private:
 
     volatile txData_t*  ptrTxData;
     volatile rxData_t*  ptrRxData;
-    bool reset = false;
+    volatile bool reset = false;
 
     std::unique_ptr<JsonConfigHandler> configHandler;
     std::shared_ptr<CommsHandler> comms;
@@ -53,8 +53,15 @@ private:
     uint32_t servoFreq;
     uint32_t serialFreq;
 
-    uint8_t remoraStatus;
-    bool fatalErrorHandled;
+    uint8_t remoraStatus = 0;
+    bool fatalErrorHandled = false;
+
+    // True while outputs must be held in their safe state: before the host
+    // has connected, after a comms timeout, while the host has not set
+    // Config::flagHostEnable, and during reset.  Written by the servo thread
+    // (CommsHandler) and the state machine; read by output modules.
+    volatile bool outputsSafe = true;
+    volatile bool forceSafe = false;     // latched on fatal error / system reset
 
     bool threadsRunning = false;
 
@@ -93,6 +100,8 @@ public:
     volatile txData_t* getTxData() { return &txData; }
     volatile rxData_t* getRxData() { return &rxData; }
     volatile bool* getReset() { return &reset; }
+    volatile bool* getOutputsSafe() { return &outputsSafe; }
+    bool isRunning() const { return currentState == ST_RUNNING; }
     pruThread* getSerialThread() { return serialThread.get(); }
 };
 

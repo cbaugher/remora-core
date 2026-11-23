@@ -86,6 +86,9 @@ namespace network
 {
     extern CommsInterface *ptr_eth_comms;
 
+    // Fill mac[0..5].  Weak no-op by default; platforms override it.
+    void platformMacAddress(uint8_t* mac);
+
     extern Pin *ptr_csPin;
     extern Pin *ptr_rstPin;
 

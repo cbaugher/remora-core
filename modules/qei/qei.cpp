@@ -1,111 +1,108 @@
 #include "qei.h"
+#include "../moduleConfig.h"
+
+using namespace ModuleConfig;
 
 /***********************************************************************
-                MODULE CONFIGURATION AND CREATION FROM JSON     
+                MODULE CONFIGURATION AND CREATION FROM JSON
 ************************************************************************/
-std::shared_ptr<Module> QEI::create(const JsonObject& config, Remora* instance) 
+std::shared_ptr<Module> QEI::create(const JsonObject& config, Remora* instance)
 {
-    const char* comment = config["Comment"];
-    printf("%s\n",comment);
+    printf("%s\n", strOr(config["Comment"], "QEI"));
 
-    const char* modifier = config["Modifier"];
-    int pv = config["PV[i]"];
-    int dataBit = config["Data Bit"];
-    const char* index = config["Enable Index"];
-
-    // Read pin assignments from JSON ("GPn" format, e.g. "GP14")
-    const char* chAStr   = config["ChA Pin"]   | "GP14";
-    const char* chBStr   = config["ChB Pin"]   | "GP15";
-    const char* idxStr   = config["Index Pin"] | "";
-    int chAPin   = atoi(chAStr  + 2);   // skip "GP"
-    int chBPin   = atoi(chBStr  + 2);
-    int indexPin = (idxStr[0] != '\0') ? atoi(idxStr + 2) : -1;
-
-    printf("Creating QEI, hardware quadrature encoder interface\n");
-    printf("  ChA=GP%d  ChB=GP%d%s\n", chAPin, chBPin,
-           (indexPin >= 0) ? "  (index enabled)" : "");
-
-    int mod;
-
-	if (!strcmp(modifier, "Open Drain")) {          // the documentation offers open drain but have noticed noticed it isn't implemented yet in hardware, simulating for now with a pullup.
-		mod = GPIO_PULLUP;
-	} else if (!strcmp(modifier, "Pull Up")) {
-		mod = GPIO_PULLUP;
-	} else if (!strcmp(modifier, "Pull Down")) {
-		mod = GPIO_PULLDOWN;
-	} else if (!strcmp(modifier, "Pull None")) {
-		mod = GPIO_NOPULL;
-	} else {
-		mod = GPIO_NOPULL;
-	}
-
-    volatile float* ptrProcessVariable = &instance->getTxData()->processVariable[pv];
-	volatile uint16_t* ptrInputs = &instance->getTxData()->inputs;
-
-    if (!strcmp(index,"True"))
-    {
-        printf("  Encoder has index\n");
-        return std::make_unique<QEI>(*ptrProcessVariable, *ptrInputs, dataBit, mod, chAPin, chBPin, indexPin);
+    // "Encoder[i]" selects the int32 count slot.  Older configs used "PV[i]";
+    // accept it as the slot number so they keep working.
+    int slot = config["Encoder[i]"] | (config["PV[i]"] | -1);
+    if (!slotOk("QEI", "Encoder[i]", slot, Config::encoders)) {
+        return nullptr;
     }
-    else
-    {
-        return std::make_unique<QEI>(*ptrProcessVariable, mod, chAPin, chBPin);
+
+    const char* chAStr = strOr(config["ChA Pin"], "");
+    const char* chBStr = strOr(config["ChB Pin"], "");
+    const char* idxStr = strOr(config["Index Pin"], "");
+    bool indexEnabled  = isTrue(config["Enable Index"]) || (idxStr[0] != '\0' && config["Enable Index"].isNull());
+
+    if (strncmp(chAStr, "GP", 2) || strncmp(chBStr, "GP", 2)) {
+        printf("Error: QEI needs \"ChA Pin\" and \"ChB Pin\" (e.g. \"GP3\", \"GP4\"). Module not created.\n");
+        return nullptr;
     }
+    int chAPin   = atoi(chAStr + 2);
+    int chBPin   = atoi(chBStr + 2);
+    int indexPin = (indexEnabled && !strncmp(idxStr, "GP", 2)) ? atoi(idxStr + 2) : -1;
+
+    if (indexEnabled && indexPin < 0) {
+        printf("Warning: QEI index enabled but no valid \"Index Pin\"; index disabled\n");
+    }
+
+    int mod = parseModifier(config["Modifier"]);
+
+    printf("Creating QEI: ChA=GP%d ChB=GP%d slot=%d%s\n", chAPin, chBPin, slot,
+           indexPin >= 0 ? " (index)" : "");
+
+    auto qei = std::make_shared<QEI>(instance->getTxData()->encoderCount[slot], slot, indexPin >= 0,
+                                     instance->getRxData()->indexEnable, instance->getTxData()->indexLatched,
+                                     mod, chAPin, chBPin, indexPin);
+    if (!qei->ok()) {
+        printf("Error: QEI hardware could not be allocated. Module not created.\n");
+        return nullptr;
+    }
+    return qei;
 }
 
 /***********************************************************************
 *                METHOD DEFINITIONS                                    *
 ************************************************************************/
 
-QEI::QEI(volatile float &ptrEncoderCount, int modifier, int chAPin, int chBPin) :
-	ptrEncoderCount(&ptrEncoderCount)
+QEI::QEI(volatile int32_t &_ptrEncoderCount, int slot, bool _hasIndex,
+         volatile uint8_t &_ptrIndexEnable, volatile uint8_t &_ptrIndexLatched,
+         int modifier, int chAPin, int chBPin, int indexPin) :
+	ptrEncoderCount(&_ptrEncoderCount),
+    ptrIndexEnable(&_ptrIndexEnable),
+    ptrIndexLatched(&_ptrIndexLatched),
+    mask((uint8_t)(1u << slot)),
+    hasIndex(_hasIndex),
+    latched(false),
+    offset(0)
 {
-    hasIndex = false;
-    hardware_qei = new Hardware_QEI(hasIndex, modifier, chAPin, chBPin);
-    hardware_qei->init();
-}
-
-QEI::QEI(volatile float &ptrEncoderCount, volatile uint16_t &ptrData, int bitNumber, int modifier, int chAPin, int chBPin, int indexPin) :
-	ptrEncoderCount(&ptrEncoderCount),
-    ptrData(&ptrData),
-    bitNumber(bitNumber)
-{
-    hasIndex = true;
-    indexPulse = 100;
-	count = 0;
-    pulseCount = 0;
-    mask = 1 << bitNumber;
-
     hardware_qei = new Hardware_QEI(hasIndex, modifier, chAPin, chBPin, indexPin);
     hardware_qei->init();
 }
 
 void QEI::update()
 {
-    count = hardware_qei->get();
+    if (hasIndex)
+    {
+        bool armed = (*ptrIndexEnable & mask) != 0;
 
-    if (hasIndex)                                     // we have an index pin
-    {
-        // handle index, index pulse and pulse count
-        if (hardware_qei->indexDetected && (pulseCount == 0))    // index interrupt occured: rising edge on index pulse
+        if (!armed)
         {
-            *(ptrEncoderCount) = hardware_qei->indexCount;
-            pulseCount = indexPulse;        
-            *(ptrData) |= mask;                 // set bit in data source high
-        }
-        else if (pulseCount > 0)                      // maintain both index output and encoder count for the latch period
-        {
+            // Host has not asked for (or has acknowledged) an index event.
+            hardware_qei->armed = false;
             hardware_qei->indexDetected = false;
-            pulseCount--;                             // decrement the counter
+            if (latched) {
+                latched = false;
+                __atomic_fetch_and(ptrIndexLatched, (uint8_t)~mask, __ATOMIC_RELAXED);
+            }
         }
-        else
+        else if (!latched)
         {
-            *(ptrData) &= ~mask;                // set bit in data source low
-            *(ptrEncoderCount) = count;         // update encoder count
+            if (hardware_qei->indexDetected)
+            {
+                // Re-zero at the index and report it in the same packet as
+                // the first re-zeroed count.
+                offset = hardware_qei->indexCount;
+                latched = true;
+                hardware_qei->armed = false;
+                hardware_qei->indexDetected = false;
+                __atomic_fetch_or(ptrIndexLatched, mask, __ATOMIC_RELAXED);
+            }
+            else
+            {
+                hardware_qei->armed = true;
+            }
         }
     }
-    else
-    {
-        *(ptrEncoderCount) = count;             // update encoder count
-    }
+
+    // Wrap-around arithmetic: the host unwraps the 32-bit count.
+    *ptrEncoderCount = (int32_t)((uint32_t)hardware_qei->get() - (uint32_t)offset);
 }

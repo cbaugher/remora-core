@@ -1,4 +1,5 @@
 #include "stepgen.h"
+#include "../moduleConfig.h"
 
 
 std::shared_ptr<Module> Stepgen::create(const JsonObject& config, Remora* instance)
@@ -8,10 +9,14 @@ std::shared_ptr<Module> Stepgen::create(const JsonObject& config, Remora* instan
 
 	    printf("%s\n", comment);
 
-	    int joint = config["Joint Number"];
-	    const char* enable = config["Enable Pin"];
-	    const char* step = config["Step Pin"];
-	    const char* dir = config["Direction Pin"];
+	    int joint = config["Joint Number"] | -1;
+	    const char* enable = ModuleConfig::strOr(config["Enable Pin"], "");
+	    const char* step = ModuleConfig::strOr(config["Step Pin"], "");
+	    const char* dir = ModuleConfig::strOr(config["Direction Pin"], "");
+
+	    if (!ModuleConfig::slotOk("Stepgen", "Joint Number", joint, Config::joints)) {
+	        return nullptr;
+	    }
 
 	    // Configure pointers to data source and feedback location
 	    volatile int32_t* ptrJointFreqCmd = &instance->getRxData()->jointFreqCmd[joint];
@@ -21,7 +26,9 @@ std::shared_ptr<Module> Stepgen::create(const JsonObject& config, Remora* instan
 	    bool usesModulePost = true;		// stepgen uses the thread modulesPost vector
 
 	    // Create the step generator and register it in the thread
-	    return std::make_unique<Stepgen>(threadFreq, joint, enable, step, dir, Config::stepBit, *ptrJointFreqCmd, *ptrJointFeedback, *ptrJointEnable, usesModulePost);
+	    auto stepgen = std::make_unique<Stepgen>(threadFreq, joint, enable, step, dir, Config::stepBit, *ptrJointFreqCmd, *ptrJointFeedback, *ptrJointEnable, usesModulePost);
+	    stepgen->setSafePointer(instance->getOutputsSafe());
+	    return stepgen;
 	}
 
 /**
@@ -58,7 +65,8 @@ Stepgen::Stepgen(int32_t _threadFreq, int _jointNumber, const char* _enable, con
       mask(1 << _jointNumber),  // Mask for checking the joint number
       isEnabled(false),
       isForward(false),
-      isStepping(false)
+      isStepping(false),
+      ptrSafe(nullptr)
 {
 	usesModulePost = _usesModulePost;
 }
@@ -104,7 +112,9 @@ void Stepgen::slowUpdate()
  */
 void Stepgen::makePulses()
 {
-    isEnabled = ((*(ptrJointEnable) & mask) != 0);
+    // Disabled while the board is in its safe state (no host, comms lost,
+    // host not enabled) as well as when LinuxCNC clears the joint enable.
+    isEnabled = !(ptrSafe && *ptrSafe) && ((*(ptrJointEnable) & mask) != 0);
     if (!isEnabled)
     {
         enablePin.set(true);  	// Disable the driver if not enabled

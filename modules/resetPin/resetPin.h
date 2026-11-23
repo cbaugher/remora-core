@@ -17,7 +17,7 @@ private:
     Pin* pin;                 // Pin object
 
 public:
-    ResetPin(volatile bool* ptrReset, const std::string& portAndPin);
+    ResetPin(volatile bool* ptrReset, const std::string& portAndPin, int modifier);
     static std::shared_ptr<Module> create(const JsonObject& config, Remora* instance);
 
     void update() override;

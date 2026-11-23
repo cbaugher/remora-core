@@ -30,7 +30,9 @@ std::shared_ptr<Module> ModuleFactory::createModule(const char* _tname,
         } else if (strcmp(_mtype, "Analog Pin") == 0) {
             return AnalogPin::create(config, instance);                      
         } else if (strcmp(_mtype, "QEI") == 0) {
-            return QEI::create(config, instance);             
+            return QEI::create(config, instance);
+        } else if (strcmp(_mtype, "Output Enable") == 0) {
+            return OutputEnable::create(config, instance);
         }
     } else if (strcmp(_tname, "On load") == 0) {
     	if (strcmp(_mtype, "TMC2208") == 0) {
@@ -40,10 +42,9 @@ std::shared_ptr<Module> ModuleFactory::createModule(const char* _tname,
     	} else if (strcmp(_mtype, "TMC5160") == 0) {
     		return TMC5160::create(config, instance);
     	}
-    } else {
-        printf("Error: Unknown thread type '%s' or module type '%s'\n", _tname, _mtype);
     }
 
+    printf("Error: Unknown thread '%s' or module type '%s' for that thread\n", _tname, _mtype);
     return nullptr;
 }
 

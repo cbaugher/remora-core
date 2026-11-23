@@ -1,15 +1,24 @@
 #include "commsHandler.h"
 #include "../../remora.h"
 
-CommsHandler::CommsHandler() : data(false), noDataCount(0), status(false) {
-
+CommsHandler::CommsHandler() :
+	data(false),
+	noDataCount(0),
+	timeoutCycles(100),
+	status(false),
+	outputsSafe(nullptr),
+	forceSafe(nullptr),
+	rxData(nullptr)
+{
 }
 
 CommsHandler::~CommsHandler() {}
 
 void CommsHandler::init() {
     interface->setDataCallback([this](bool dataReceived) {
-        this->setData(dataReceived);
+        if (dataReceived) {
+            this->setData(true);
+        }
     });
 
     interface->init();
@@ -24,23 +33,29 @@ void CommsHandler::tasks() {
 	interface->tasks();
 }
 
-// update it run in the servo thread to monitor communications
+// update is run in the servo thread to monitor communications and decide
+// whether outputs may leave their safe state.
 void CommsHandler::update() {
 	if (data)
 	{
+		data = false;
 		noDataCount = 0;
 		status = true;
 	}
-	else
+	else if (noDataCount < timeoutCycles)
 	{
 		noDataCount++;
 	}
-
-	if (noDataCount > Config::dataErrMax)
+	else
 	{
-		noDataCount = 0;
+		// No valid packet for Config::commsTimeoutMs: comms lost.
 		status = false;
 	}
 
-	data = false;
+	if (outputsSafe)
+	{
+		bool hostEnabled = rxData && (rxData->flags & Config::flagHostEnable);
+		bool forced = forceSafe && *forceSafe;
+		*outputsSafe = forced || !(status && hostEnabled);
+	}
 }

@@ -15,10 +15,12 @@ private:
     bool SDdirection;      // Direction of Sigma-Delta accumulator update
     Pin* SDpin;            // Pin object
     volatile float* ptrSP; // Pointer to the data source
+    volatile bool* ptrSafe = nullptr; // Remora::outputsSafe — output 0 while safe
 
 public:
     SigmaDelta(const std::string& pin, volatile float* ptrSP);
     SigmaDelta(const std::string& pin, volatile float* ptrSP, int SDmax);
+    void setSafePointer(volatile bool* p) { ptrSafe = p; }
     static std::shared_ptr<Module> create(const JsonObject& config, Remora* instance);
 
     void setMaxSD(int SDmax);

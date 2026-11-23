@@ -4,6 +4,20 @@
 #include "crc32.h"
 #include <vector>
 
+#ifdef REMORA_BOARD_CONFIG_HEADER
+// Generated at build time from boards/<board>/config.txt (see CMakeLists.txt).
+#include REMORA_BOARD_CONFIG_HEADER
+#endif
+
+// Where the JSON config comes from:
+//   SD card — SPI builds with the FatFs SD library (dev boards)
+//   flash   — Ethernet builds, and SPI builds without an SD card (RasPiCNC
+//             boards).  Written by TFTP (Ethernet) or by dragging a config
+//             UF2 onto the board in BOOTSEL mode (tools/make_config_uf2.py).
+#if defined(ETH_CTRL) || defined(NO_FATFS_SPI) || defined(REMORA_CONFIG_FLASH)
+#define REMORA_CONFIG_SOURCE_FLASH 1
+#endif
+
 volatile bool JsonConfigHandler::new_flash_json = false;
 
 JsonConfigHandler::JsonConfigHandler(Remora* _remora) :
@@ -11,7 +25,7 @@ JsonConfigHandler::JsonConfigHandler(Remora* _remora) :
 {
 	uint8_t status = loadConfiguration();
     remoraInstance->setStatus(status);
-    if (status != 0x00) {
+    if (status & 0x80) {
         return;
     }
     updateThreadFreq();
@@ -25,19 +39,22 @@ uint8_t JsonConfigHandler::loadConfiguration() {
     // Read and parse the configuration file
     uint8_t status;
 
-    #ifdef ETH_CTRL
+    #ifdef REMORA_CONFIG_SOURCE_FLASH
         status = readConfigFromFlash();
     #else
         status = readConfigFromSD();
     #endif
 
-    if (status != 0x00) {
+    // A fatal status means there is nothing to parse.  A non-fatal status
+    // (e.g. CONFIG_LOADED_DEFAULT) still has content that must be parsed —
+    // previously the built-in default config was loaded but never parsed.
+    if (status & 0x80) {
         return status;
     }
 
-    status = parseJson();
-    if (status != 0x00) {
-        return status;
+    uint8_t parseStatus = parseJson();
+    if (parseStatus != 0x00) {
+        return parseStatus;
     }
 
     return status;
@@ -102,6 +119,10 @@ uint8_t JsonConfigHandler::readConfigFromSD() {
 
     int32_t length = f_size(&SDFile);
     printf("JSON config file length = %2ld\n", length);
+    if (length <= 0) {
+        f_close(&SDFile);
+        return makeRemoraStatus(RemoraErrorSource::JSON_CONFIG, RemoraErrorCode::CONFIG_FILE_READ_FAILED, true);
+    }
 
     // std::vector instead of VLA (char rtext[length]) — VLA is a GCC extension,
     // stack-allocating a multi-KB config risks overflow on RP2350's 512 KB SRAM split across cores.
@@ -115,7 +136,7 @@ uint8_t JsonConfigHandler::readConfigFromSD() {
 
     printf("JSON config file read SUCCESS!\n\n");
     // assign() is O(n); the original char-by-char += loop was O(n²) due to repeated string copies.
-    jsonContent.assign(rtext.data(), length);
+    jsonContent.assign(rtext.data(), bytesread);
 
     // Remove comments from next line to print out the JSON config file
     //printf("\n%s\n", jsonContent.c_str());
@@ -131,28 +152,31 @@ uint8_t JsonConfigHandler::readConfigFromFlash() {
     printf("\nLoading JSON configuration file from Flash memory\n");
 
     // read byte 0 to determine length to read
-    jsonLength = *(uint32_t*)(Platform_Config::JSON_storage_start_address);
+    jsonLength = *(volatile uint32_t*)(Platform_Config::JSON_storage_start_address);
+    const uint32_t maxLength = (uint32_t)(Platform_Config::JSON_storage_end_address -
+                                          Platform_Config::JSON_storage_start_address) - sizeof(uint32_t);
 
-    if (jsonLength == 0xFFFFFFFF)
+    if (jsonLength == 0xFFFFFFFF || jsonLength == 0 || jsonLength > maxLength)
     {
-    	printf("Flash storage location is empty - no config file\n");
+        if (jsonLength != 0xFFFFFFFF) {
+            printf("Flash config length %lu is invalid (max %lu) — ignoring it\n",
+                   (unsigned long)jsonLength, (unsigned long)maxLength);
+        } else {
+            printf("Flash storage location is empty - no config file\n");
+        }
     	printf("Loading default configuration\n\n");
 
-		for (uint32_t i = 0; i < sizeof(Config::defaultConfig); i++)
-		{
-			jsonContent.push_back(Config::defaultConfig[i]);
-		}
+#ifdef REMORA_BOARD_CONFIG_HEADER
+        jsonContent.assign(boardDefaultConfig, sizeof(boardDefaultConfig) - 1);
+#else
+        jsonContent.assign(Config::defaultConfig, sizeof(Config::defaultConfig));
+#endif
         return makeRemoraStatus(RemoraErrorSource::NO_ERROR, RemoraErrorCode::CONFIG_LOADED_DEFAULT);
     }
     else
     {
-        jsonContent.resize(jsonLength);
-
-		for (uint32_t i = 0; i < jsonLength; i++)
-		{
-            uint32_t json_config_addr = Platform_Config::JSON_storage_start_address + sizeof(json_metadata_t::jsonLength) + i;
-            jsonContent[i] = *reinterpret_cast<uint8_t*>(json_config_addr);
-		}
+        const char* src = reinterpret_cast<const char*>(Platform_Config::JSON_storage_start_address + sizeof(uint32_t));
+        jsonContent.assign(src, jsonLength);
     }
 
 	//printf("JSON Content: \n%s\n\n", jsonContent.c_str());

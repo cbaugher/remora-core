@@ -42,6 +42,7 @@ private:
 	bool isEnabled;                			/**< Flag indicating whether the step generator is enabled */
 	bool isForward;                			/**< Current direction (forward or backward) */
 	bool isStepping;               			/**< Flag indicating whether stepping is occurring */
+	volatile bool* ptrSafe;        			/**< Remora::outputsSafe */
 
 	void makePulses();             			/**< Generates step pulses */
 	void stopPulses();             			/**< Stops the pulse generation */
@@ -55,6 +56,7 @@ public:
 	void updatePost(void) override;
 	void slowUpdate(void) override;
 	void setEnabled(bool state);
+	void setSafePointer(volatile bool* p) { ptrSafe = p; }
 
 };
 

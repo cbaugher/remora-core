@@ -1,37 +1,29 @@
 #include "digitalPin.h"
+#include "../moduleConfig.h"
+
+using namespace ModuleConfig;
 
 std::shared_ptr<Module> DigitalPin::create(const JsonObject& config, Remora* instance) {
-	const char* pin = config["Pin"];
-	const char* mode = config["Mode"];
-	const char* invert = config["Invert"];
-	const char* modifier = config["Modifier"];
-	int dataBit = config["Data Bit"];
+	const char* pin = strOr(config["Pin"], "");
+	const char* mode = strOr(config["Mode"], "Input");
+	int dataBit = config["Data Bit"] | -1;
 
-	int mod;
-	bool inv;
-
-	if (!strcmp(modifier, "Open Drain")) {
-		mod = OPENDRAIN;
-	} else if (!strcmp(modifier, "Pull Up")) {
-		mod = PULLUP;
-	} else if (!strcmp(modifier, "Pull Down")) {
-		mod = PULLDOWN;
-	} else if (!strcmp(modifier, "Pull None")) {
-		mod = PULLNONE;
-	} else {
-		mod = NONE;
+	if (!slotOk("Digital Pin", "Data Bit", dataBit, Config::digitalBits)) {
+		return nullptr;
 	}
 
-	inv = !strcmp(invert, "True");
+	int mod = parseModifier(config["Modifier"]);
+	bool inv = isTrue(config["Invert"]);
+	bool isOutput = !strcmp(mode, "Output");
 
-	volatile uint16_t* ptrData = (!strcmp(mode, "Output")) ? &instance->getRxData()->outputs : &instance->getTxData()->inputs;
+	volatile uint32_t* ptrData = isOutput ? &instance->getRxData()->outputs : &instance->getTxData()->inputs;
 
-	printf("Creating DigitalPin module: Mode=%s, Pin=%s\n", mode, pin);
-	return std::make_unique<DigitalPin>(*ptrData, (!strcmp(mode, "Output")) ? 1 : 0, pin, dataBit, inv, mod);
+	printf("Creating DigitalPin module: Mode=%s, Pin=%s, Data Bit=%d%s\n", mode, pin, dataBit, inv ? ", inverted" : "");
+	return std::make_unique<DigitalPin>(*ptrData, isOutput ? OUTPUT : INPUT, pin, dataBit, inv, mod, instance->getOutputsSafe());
 }
 
-DigitalPin::DigitalPin(volatile uint16_t& _ptrData, int _mode, std::string _portAndPin, 
-                       int _bitNumber, bool _invert, int _modifier) :
+DigitalPin::DigitalPin(volatile uint32_t& _ptrData, int _mode, std::string _portAndPin,
+                       int _bitNumber, bool _invert, int _modifier, volatile bool* _ptrSafe) :
     ptrData(&_ptrData),
     mode(_mode),
     portAndPin(std::move(_portAndPin)),
@@ -39,14 +31,18 @@ DigitalPin::DigitalPin(volatile uint16_t& _ptrData, int _mode, std::string _port
     invert(_invert),
     modifier(_modifier),
     pin(std::make_unique<Pin>(portAndPin, mode, modifier)),
-    mask(1 << bitNumber)
+    mask(1u << _bitNumber),
+    ptrSafe(_ptrSafe)
 {
+    if (mode == OUTPUT) {
+        pin->set(invert);   // start in the logical "off" state
+    }
 }
 
 void DigitalPin::update()
 {
     bool pinState;
-    if (mode == 0) {  // Input mode
+    if (mode == INPUT) {
         pinState = pin->get();
         if (invert) {
             pinState = !pinState;
@@ -56,8 +52,9 @@ void DigitalPin::update()
         } else {
             *ptrData &= ~mask;
         }
-    } else {  // Output mode
-        pinState = (*ptrData & mask) ? true : false;
+    } else {
+        bool safe = ptrSafe && *ptrSafe;
+        pinState = (!safe && (*ptrData & mask)) ? true : false;
         if (invert) {
             pinState = !pinState;
         }
