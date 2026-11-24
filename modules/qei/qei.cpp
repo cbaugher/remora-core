@@ -35,13 +35,14 @@ std::shared_ptr<Module> QEI::create(const JsonObject& config, Remora* instance)
     }
 
     int mod = parseModifier(config["Modifier"]);
+    bool indexInvert = isTrue(config["Index Invert"]);
 
     printf("Creating QEI: ChA=GP%d ChB=GP%d slot=%d%s\n", chAPin, chBPin, slot,
-           indexPin >= 0 ? " (index)" : "");
+           indexPin >= 0 ? (indexInvert ? " (index, falling edge)" : " (index)") : "");
 
     auto qei = std::make_shared<QEI>(instance->getTxData()->encoderCount[slot], slot, indexPin >= 0,
                                      instance->getRxData()->indexEnable, instance->getTxData()->indexLatched,
-                                     mod, chAPin, chBPin, indexPin);
+                                     mod, chAPin, chBPin, indexPin, indexInvert);
     if (!qei->ok()) {
         printf("Error: QEI hardware could not be allocated. Module not created.\n");
         return nullptr;
@@ -55,7 +56,7 @@ std::shared_ptr<Module> QEI::create(const JsonObject& config, Remora* instance)
 
 QEI::QEI(volatile int32_t &_ptrEncoderCount, int slot, bool _hasIndex,
          volatile uint8_t &_ptrIndexEnable, volatile uint8_t &_ptrIndexLatched,
-         int modifier, int chAPin, int chBPin, int indexPin) :
+         int modifier, int chAPin, int chBPin, int indexPin, bool indexInvert) :
 	ptrEncoderCount(&_ptrEncoderCount),
     ptrIndexEnable(&_ptrIndexEnable),
     ptrIndexLatched(&_ptrIndexLatched),
@@ -64,7 +65,7 @@ QEI::QEI(volatile int32_t &_ptrEncoderCount, int slot, bool _hasIndex,
     latched(false),
     offset(0)
 {
-    hardware_qei = new Hardware_QEI(hasIndex, modifier, chAPin, chBPin, indexPin);
+    hardware_qei = new Hardware_QEI(hasIndex, modifier, chAPin, chBPin, indexPin, indexInvert);
     hardware_qei->init();
 }
 

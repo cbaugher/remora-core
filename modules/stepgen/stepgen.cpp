@@ -4,10 +4,22 @@
 
 std::shared_ptr<Module> Stepgen::create(const JsonObject& config, Remora* instance)
 	{
-	    const char* comment = config["Comment"];
-	    uint32_t threadFreq = config["ThreadFreq"];
+	    const char* comment = ModuleConfig::strOr(config["Comment"], "Stepgen");
+	    uint32_t threadFreq = config["ThreadFreq"] | 0;
+	    // Pulse timing in Base-thread ticks (25 µs each at 40 kHz).
+	    int stepTicks = config["Step Ticks"] | 1;
+	    int dirSetupTicks = config["Dir Setup Ticks"] | 1;
 
 	    printf("%s\n", comment);
+
+	    if (threadFreq == 0) {
+	        printf("Error: Stepgen must run in the Base thread. Module not created.\n");
+	        return nullptr;
+	    }
+	    if (stepTicks < 1 || stepTicks > 1000 || dirSetupTicks < 1 || dirSetupTicks > 1000) {
+	        printf("Error: Stepgen \"Step Ticks\" and \"Dir Setup Ticks\" must be 1-1000. Module not created.\n");
+	        return nullptr;
+	    }
 
 	    int joint = config["Joint Number"] | -1;
 	    const char* enable = ModuleConfig::strOr(config["Enable Pin"], "");
@@ -23,11 +35,16 @@ std::shared_ptr<Module> Stepgen::create(const JsonObject& config, Remora* instan
 	    volatile int32_t* ptrJointFeedback = &instance->getTxData()->jointFeedback[joint];
 	    volatile uint8_t* ptrJointEnable = &instance->getRxData()->jointEnable;
 
-	    bool usesModulePost = true;		// stepgen uses the thread modulesPost vector
+	    // Pulses are held for whole ticks now, so the post-update pass that
+	    // used to end each pulse a few hundred ns later is not used.
+	    bool usesModulePost = false;
 
 	    // Create the step generator and register it in the thread
 	    auto stepgen = std::make_unique<Stepgen>(threadFreq, joint, enable, step, dir, Config::stepBit, *ptrJointFreqCmd, *ptrJointFeedback, *ptrJointEnable, usesModulePost);
 	    stepgen->setSafePointer(instance->getOutputsSafe());
+	    stepgen->setTiming(stepTicks, dirSetupTicks);
+	    printf("Stepgen joint %d: step %d tick(s), dir setup %d tick(s), max %lu steps/s\n",
+	           joint, stepTicks, dirSetupTicks, (unsigned long)(threadFreq / (2u * (uint32_t)stepTicks)));
 	    return stepgen;
 	}
 
@@ -66,7 +83,15 @@ Stepgen::Stepgen(int32_t _threadFreq, int _jointNumber, const char* _enable, con
       isEnabled(false),
       isForward(false),
       isStepping(false),
-      ptrSafe(nullptr)
+      ptrSafe(nullptr),
+      stepTicks(1),
+      dirSetupTicks(1),
+      highLeft(0),
+      lowLeft(0),
+      dirLeft(0),
+      pending(0),
+      dirState(false),
+      dirKnown(false)
 {
 	usesModulePost = _usesModulePost;
 }
@@ -118,46 +143,85 @@ void Stepgen::makePulses()
     if (!isEnabled)
     {
         enablePin.set(true);  	// Disable the driver if not enabled
-        return;  				// Exit early if the generator is disabled
+        stepPin.set(false);
+        isStepping = false;
+        highLeft = lowLeft = dirLeft = 0;
+        pending = 0;
+        return;
     }
 
     enablePin.set(false); 		// Enable the driver
 
-    // Get the current frequency command and scale it using the frequency scale
+    // DDS: one step each time bit stepBit of the accumulator toggles.
     frequencyCommand = *ptrFrequencyCommand;
     DDSaddValue = frequencyCommand * frequencyScale;
 
-    // Save the current DDS accumulator value and update it
     int32_t stepNow = DDSaccumulator;
     DDSaccumulator += DDSaddValue;
-
-    // Check for changes in the low half of the DDS accumulator
     stepNow ^= DDSaccumulator;
-    stepNow &= (1L << stepBit);  // Check for the step bit
+    stepNow &= (1L << stepBit);
 
-    // Determine direction based on the sign of DDSaddValue
-    isForward = DDSaddValue > 0;
-
-    // If a step is to be made, set the direction and step pins accordingly
     if (stepNow)
     {
-        directionPin.set(isForward);  // Set direction pin
-        stepPin.set(true);  // Set the step pin
-        rawCount += (isForward ? 1 : -1);  // Update rawCount based on direction
-        *ptrFeedback = rawCount;  // Update the feedback with the raw count
-        isStepping = true;  // Indicate that stepping is occurring
+        // Steps owed.  Bounded: faster than the pulse timing allows is
+        // dropped, and feedback counts only steps actually output.
+        pending += (DDSaddValue > 0) ? 1 : -1;
+        if (pending > 2)  pending = 2;
+        if (pending < -2) pending = -2;
     }
+
+    // STEP high for stepTicks ticks, then low for at least stepTicks ticks.
+    if (highLeft > 0)
+    {
+        if (--highLeft == 0)
+        {
+            stepPin.set(false);
+            isStepping = false;
+            lowLeft = stepTicks - 1;   // this tick counts as the first low tick
+        }
+        return;
+    }
+    if (lowLeft > 0)
+    {
+        lowLeft--;
+        return;
+    }
+    if (dirLeft > 0)
+    {
+        dirLeft--;
+        return;
+    }
+    if (pending == 0)
+    {
+        return;
+    }
+
+    isForward = pending > 0;
+    if (!dirKnown || isForward != dirState)
+    {
+        // Change DIR and wait dirSetupTicks before the next STEP edge.
+        // The low time above already held the old DIR after the last step.
+        directionPin.set(isForward);
+        dirState = isForward;
+        dirKnown = true;
+        dirLeft = dirSetupTicks - 1;
+        return;
+    }
+
+    stepPin.set(true);
+    isStepping = true;
+    highLeft = stepTicks;
+    pending += isForward ? -1 : 1;
+    rawCount += isForward ? 1 : -1;
+    *ptrFeedback = rawCount;
 }
 
 /**
- * @brief Stops the pulse generation.
- * 
- * This method resets the step pin to low and stops any ongoing stepping.
+ * @brief Ends a step pulse.  Unused: pulses are ended in makePulses() after
+ * "Step Ticks" ticks.  Kept for the Module interface.
  */
 void Stepgen::stopPulses()
 {
-    stepPin.set(false);  // Reset step pin to low
-    isStepping = false;  // Indicate that stepping has stopped
 }
 
 /**

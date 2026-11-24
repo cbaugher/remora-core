@@ -33,6 +33,8 @@ std::shared_ptr<Module> ModuleFactory::createModule(const char* _tname,
             return QEI::create(config, instance);
         } else if (strcmp(_mtype, "Output Enable") == 0) {
             return OutputEnable::create(config, instance);
+        } else if (strcmp(_mtype, "PIO Stepgen") == 0) {
+            return PioStepgen::create(config, instance);
         }
     } else if (strcmp(_tname, "On load") == 0) {
     	if (strcmp(_mtype, "TMC2208") == 0) {

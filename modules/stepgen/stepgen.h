@@ -11,9 +11,11 @@
  * @class Stepgen
  * @brief Stepper motor control module for handling pulse generation.
  *
- * The Stepgen class is responsible for controlling a stepper motor by generating
- * pulses based on frequency commands received from a controller, as well as managing
- * the motor's direction and enable states.
+ * Software step generator in the Base thread.  STEP is held high for
+ * "Step Ticks" ticks and low for at least as long; DIR changes "Dir Setup
+ * Ticks" ticks before the next STEP edge.  Defaults (1 / 1) at a 40 kHz base
+ * thread: 25 µs pulse, 25 µs dir setup, max 20 kHz.  Use "PIO Stepgen" for
+ * higher rates and exact µs timing.
  */
 class Stepgen : public Module
 {
@@ -44,6 +46,16 @@ private:
 	bool isStepping;               			/**< Flag indicating whether stepping is occurring */
 	volatile bool* ptrSafe;        			/**< Remora::outputsSafe */
 
+	// Pulse timing, in base-thread ticks
+	int stepTicks;                 			/**< STEP high (and minimum low) time */
+	int dirSetupTicks;             			/**< DIR change to next STEP edge */
+	int highLeft;                  			/**< ticks of STEP high remaining */
+	int lowLeft;                   			/**< ticks of minimum STEP low remaining */
+	int dirLeft;                   			/**< ticks of DIR setup remaining */
+	int32_t pending;               			/**< steps owed by the DDS, signed */
+	bool dirState;                 			/**< level last written to DIR */
+	bool dirKnown;                 			/**< DIR has been written */
+
 	void makePulses();             			/**< Generates step pulses */
 	void stopPulses();             			/**< Stops the pulse generation */
 
@@ -57,6 +69,7 @@ public:
 	void slowUpdate(void) override;
 	void setEnabled(bool state);
 	void setSafePointer(volatile bool* p) { ptrSafe = p; }
+	void setTiming(int stepTicks_, int dirSetupTicks_) { stepTicks = stepTicks_; dirSetupTicks = dirSetupTicks_; }
 
 };
 

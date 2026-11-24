@@ -17,6 +17,9 @@
  * count is re-zeroed at the index position and bit i of txData.indexLatched
  * is set in the same packet as the first re-zeroed count.  The bit stays set
  * until the host clears its arm bit.
+ *
+ * "Index Invert": "True" latches on the falling edge, for boards whose input
+ * buffers invert the index (RP23-PP2-E).  Default "False" (rising edge).
  */
 class QEI : public Module
 {
@@ -33,7 +36,7 @@ class QEI : public Module
 	public:
         QEI(volatile int32_t &ptrEncoderCount, int slot, bool hasIndex,
             volatile uint8_t &ptrIndexEnable, volatile uint8_t &ptrIndexLatched,
-            int modifier, int chAPin, int chBPin, int indexPin);
+            int modifier, int chAPin, int chBPin, int indexPin, bool indexInvert);
 
         static std::shared_ptr<Module> create(const JsonObject& config, Remora* instance);
 		virtual void update(void);
