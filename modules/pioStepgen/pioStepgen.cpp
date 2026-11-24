@@ -64,17 +64,10 @@ PioStepgen::PioStepgen(int joint, const char* step, const char* dir, const char*
     ptrJointEnable(&jointEnable),
     ptrSafe(safe),
     mask((uint8_t)(1u << joint)),
-    servoFreq(_servoFreq),
-    accumulator(0),
-    rawCount(0),
-    wasEnabled(false),
-    maxSteps(0)
+    wasEnabled(false)
 {
+    (void)_servoFreq;
     enablePin.set(true);    // driver disabled (active-low enable, as the software Stepgen)
-    if (hw->ok()) {
-        uint32_t m = hw->maxStepsPerPeriod();
-        maxSteps = m > 0x3FFFFFFFu ? 0x3FFFFFFF : (int32_t)m;
-    }
 }
 
 void PioStepgen::update()
@@ -84,45 +77,20 @@ void PioStepgen::update()
     if (!enabled)
     {
         if (wasEnabled) {
-            hw->stop();         // drop anything queued, STEP low
+            hw->stop();         // halt now; unsent steps are not counted
         }
         wasEnabled = false;
-        accumulator = 0;
         enablePin.set(true);
-        return;
     }
-    wasEnabled = true;
-    enablePin.set(false);
-
-    // Integrate the frequency command (steps/s) over one servo period, in
-    // 1/2^32 step units, and take the whole steps.
-    int64_t add = ((int64_t)*ptrFrequencyCommand << 32) / (int64_t)servoFreq;
-    int64_t acc = accumulator + add;
-    int32_t steps = (int32_t)(acc >> 32);          // floor (arithmetic shift)
-
-    // Faster than the pulse timing allows: send the maximum and keep at most
-    // one period's worth of the rest (beyond that the steps are dropped and,
-    // since feedback counts only queued steps, LinuxCNC sees the error).
-    if (steps > maxSteps || steps < -maxSteps)
+    else
     {
-        int32_t limited = steps > 0 ? maxSteps : -maxSteps;
-        int64_t excess = acc - ((int64_t)limited << 32);
-        int64_t cap = (int64_t)maxSteps << 32;
-        if (excess > cap)  excess = cap;
-        if (excess < -cap) excess = -cap;
-        steps = limited;
-        acc = ((int64_t)limited << 32) + excess;
+        wasEnabled = true;
+        enablePin.set(false);
+        // Commands above the max rate are limited by the timeline; the
+        // feedback then shows the shortfall to LinuxCNC.
+        hw->run(*ptrFrequencyCommand);
     }
 
-    if (!hw->queue(steps))
-    {
-        // FIFO full (should not happen at the servo rate): keep the steps for
-        // the next period.
-        accumulator = acc;
-        return;
-    }
-
-    accumulator = acc - ((int64_t)steps << 32);
-    rawCount += steps;
-    *ptrFeedback = rawCount;
+    // Steps actually output (wraps at 32 bits; the host tracks the 32-bit count).
+    *ptrFeedback = (int32_t)(uint32_t)(uint64_t)hw->executedSteps();
 }

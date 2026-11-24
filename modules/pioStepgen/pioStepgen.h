@@ -19,15 +19,17 @@
  *    "Step Invert": "False", "Dir Invert": "False"}
  *
  * Each servo period the joint's frequency command (steps/s, from LinuxCNC)
- * is integrated to a whole number of steps, which the state machine emits
- * spread evenly over the period with exact pulse width ("Step Length us",
- * default 2.5) and DIR setup/hold ("Dir Setup us", default 5).  Maximum rate
- * ≈ 1 / (2 × step length): 200 kHz at 2.5 µs.  Set the LinuxCNC
- * remora.joint.N.max-freq parameter to match.
+ * is planned onto a continuous step timeline one period ahead: steps are
+ * spaced by the commanded rate across period boundaries, with exact pulse
+ * width ("Step Length us", default 2.5) and DIR setup/hold ("Dir Setup us",
+ * default 5).  Maximum rate ≈ 1 / (2 × step length): ≈198 kHz at 2.5 µs.
+ * Set the LinuxCNC remora.joint.N.max-freq parameter to match.
  *
- * Feedback (jointFeedback) is the number of steps queued, so it leads the
- * physical steps by up to one servo period.  Steps above the maximum rate
- * are not queued and not counted.
+ * Feedback (jointFeedback) counts steps that have actually been output.
+ * On disable / E-stop / comms loss the state machine halts at once and
+ * steps that were queued but not output are not counted.  The motor can
+ * still lose position in an abrupt stop (driver disabled, inertia), so
+ * re-home after an E-stop or comms loss during motion.
  *
  * Up to 4 joints on the Ethernet build (PIO0); more if PIO1/PIO2 are not
  * used by QEI.  If no state machine is free the module is not created —
@@ -43,11 +45,7 @@ private:
     volatile uint8_t* ptrJointEnable;
     volatile bool*    ptrSafe;
     uint8_t  mask;
-    uint32_t servoFreq;
-    int64_t  accumulator;       // steps, Q32.32
-    int32_t  rawCount;
     bool     wasEnabled;
-    int32_t  maxSteps;
 
 public:
     PioStepgen(int joint, const char* step, const char* dir, const char* enable,
