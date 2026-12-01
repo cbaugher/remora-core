@@ -19,10 +19,21 @@ std::shared_ptr<Module> ResetPin::create(const JsonObject& config, Remora* insta
 ResetPin::ResetPin(volatile bool* ptrReset, const std::string& portAndPin, int modifier) :
     ptrReset(ptrReset),
     portAndPin(portAndPin),
-    pin(new Pin(portAndPin, INPUT, modifier)) {}
+    pin(new Pin(portAndPin, INPUT, modifier)),
+    lastLevel(true) {}   // assume high at boot: needs low -> high to trigger
 
+// Rising-edge triggered and latched.
+// - Edge, not level: a line held high (stuck host output, or the host still
+//   asserting after the reboot) cannot cause a reboot loop.  The line must be
+//   seen low at least once after boot before a rising edge counts.
+// - Latched: the main loop acts on the flag whenever it next runs, so a pulse
+//   of one servo period is enough.  The flag is only cleared by the reboot.
 void ResetPin::update() {
-    *ptrReset = pin->get();
+    bool level = pin->get();
+    if (level && !lastLevel) {
+        *ptrReset = true;
+    }
+    lastLevel = level;
 }
 
 void ResetPin::slowUpdate() {

@@ -150,10 +150,7 @@ void Remora::handleRunningState()
     if (!comms->getStatus()) {
         transitionToState(ST_RESET);
     }
-
-    if (reset) {
-        transitionToState(ST_SYSRESET);
-    }
+    // Reset requests are handled in run() for every state.
 }
 
 void Remora::handleResetState()
@@ -187,6 +184,17 @@ void Remora::run()
 {
     while (true) {
         updateHeader();
+
+        // Reset request (Reset Pin module, rising edge, latched).  Honoured in
+        // every state, including Idle with comms down and after a fatal error,
+        // so the host can recover a board whose link is broken.  The flag can
+        // only be set once the servo thread runs (after Start).
+        if (reset && currentState != ST_SYSRESET) {
+            transitionToState(ST_SYSRESET);
+        }
+        if (currentState == ST_SYSRESET) {
+            handleSysResetState();      // does not return
+        }
 
         if (remoraStatus & 0x80) {
             forceSafe = true;
