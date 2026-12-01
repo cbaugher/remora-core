@@ -22,6 +22,8 @@
  *                    (before the host connects, on comms loss, while the host
  *                    has not enabled outputs).  Default 0.  For a +/-10 V
  *                    servo command where 50% is 0 V, set 50.
+ *   "Drive mA"       optional pad drive strength: 2, 4 (default), 8 or 12.
+ *                    RP23-ST-P sets 8 on GP33 (spindle PWM drives two loads).
  */
 class PWM : public Module
 {
@@ -53,6 +55,7 @@ class PWM : public Module
 		virtual void slowUpdate(void);      // Module default interface
 
 		void setPwmMax(int);
+		bool setDriveStrength(int mA);
 		float getPwmPeriod(void) { return pwmPeriod_us; }
 		float getPwmPulseWidth(void) { return requestedDuty; }
 };

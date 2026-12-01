@@ -16,6 +16,7 @@ std::shared_ptr<Module> PWM::create(const JsonObject& config, Remora* instance)
     int period_sp = config["Period SP[i]"] | -1;
     int period_us = config["Period us"] | DEFAULT_PWM_PERIOD;
     float safe_duty = config["Safe Duty"] | 0.0f;
+    int drive_ma = config["Drive mA"] | 0;
 
     printf("\nCreating PWM at pin %s\n", pin);
 
@@ -38,8 +39,12 @@ std::shared_ptr<Module> PWM::create(const JsonObject& config, Remora* instance)
     printf("  SP[%d], period %d us%s, safe duty %.1f%%\n", sp, period_us,
            variable_freq ? " (variable)" : "", (double)safe_duty);
 
-	return std::make_unique<PWM>(ptrPeriod, instance->getRxData()->setPoint[sp], instance->getOutputsSafe(),
-	                             variable_freq, period_us, pwmMax, safe_duty, pin);
+	auto pwm = std::make_unique<PWM>(ptrPeriod, instance->getRxData()->setPoint[sp], instance->getOutputsSafe(),
+	                                 variable_freq, period_us, pwmMax, safe_duty, pin);
+	if (drive_ma != 0 && !pwm->setDriveStrength(drive_ma)) {
+	    printf("Warning: PWM \"Drive mA\" must be 2, 4, 8 or 12; left at default\n");
+	}
+	return pwm;
 }
 
 /***********************************************************************
@@ -70,6 +75,11 @@ PWM::PWM(volatile float* _ptrPwmPeriod, volatile float &_ptrPwmPulseWidth, volat
     // Start at the safe duty — the board is always safe at power-up.
     hardware_PWM = new HardwarePWM((uint32_t)pwmPeriod_us, safeDuty, pin);
     applyDuty(safeDuty);
+}
+
+bool PWM::setDriveStrength(int mA)
+{
+    return hardware_PWM && hardware_PWM->setDriveStrength(mA);
 }
 
 void PWM::setPwmMax(int max)
