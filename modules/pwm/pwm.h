@@ -23,7 +23,8 @@
  *                    has not enabled outputs).  Default 0.  For a +/-10 V
  *                    servo command where 50% is 0 V, set 50.
  *   "Drive mA"       optional pad drive strength: 2, 4 (default), 8 or 12.
- *                    RP23-ST-P sets 8 on GP33 (spindle PWM drives two loads).
+ *                    RP23-SV-P (GP1) and RP23-ST-P (GP33) set 8: the spindle PWM
+ *                    drives two opto LEDs.
  */
 class PWM : public Module
 {
