@@ -22,11 +22,12 @@
  * "Open Drain": "True" drives the enabled level only and releases the pin
  * (input, no pull) when disabled, so an external pull sets the disabled level
  * — the same level the pin has after a reset or watchdog timeout.  Used for
- * the RP23-SV-P drive-enable interlock: GP2 sinks the drive-enable opto LED's
- * cathode (anode on Pi GPIO17), with a 10k pull-up to 3.3 V:
+ * the RP23-SV-P drive-enable interlock: GP2 drives the gate of an N-MOSFET
+ * that sinks the drive-enable opto LED's cathode (anode on Pi GPIO17), with a
+ * 4.7k gate pull-down, so a released, reset or unpowered RP2354B is "off":
  *
  *   {"Thread": "Servo", "Type": "Output Enable", "Pin": "GP2",
- *    "Invert": "True", "Open Drain": "True"}
+ *    "Invert": "False", "Open Drain": "True"}
  *
  * The pin is configured at its disabled level from the start (no glitch).
  */
