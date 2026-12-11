@@ -50,6 +50,13 @@ namespace Config {
     // stalls and nuisance trips from host latency spikes.
     constexpr uint32_t commsTimeoutMs = 50;
 
+    // Hardware watchdog: resets the chip if Core 0's main loop, the servo
+    // thread or Core 1's comms loop stops running for this long.  A reset
+    // releases every GPIO, which drops the drive-enable interlock (SV-P GP2).
+    // Must exceed the longest flash sector erase (~400 ms worst case; the
+    // erase code feeds before each sector).
+    constexpr uint32_t watchdogTimeoutMs = 500;
+
     // Packet size (SPI transfer length and UDP payload length)
     constexpr uint32_t dataBuffSize = 128;
     constexpr uint32_t crcOffset = dataBuffSize - 4;
