@@ -46,7 +46,9 @@ namespace Config {
 
     // Communication watchdog: if no valid packet arrives for this long the
     // board drops to its safe state (PWM safe duty, outputs off, stepgens disabled).
-    constexpr uint32_t commsTimeoutMs = 100;
+    // 50 ms: compromise between reaching the safe state quickly if the host
+    // stalls and nuisance trips from host latency spikes.
+    constexpr uint32_t commsTimeoutMs = 50;
 
     // Packet size (SPI transfer length and UDP payload length)
     constexpr uint32_t dataBuffSize = 128;
