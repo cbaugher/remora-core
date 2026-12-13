@@ -11,7 +11,7 @@ JsonConfigHandler::JsonConfigHandler(Remora* _remora) :
 {
 	uint8_t status = loadConfiguration();
     remoraInstance->setStatus(status);
-    if (status != 0x00) {
+    if (status & 0x80) {        // fatal: nothing was parsed
         return;
     }
     updateThreadFreq();
@@ -31,13 +31,16 @@ uint8_t JsonConfigHandler::loadConfiguration() {
         status = readConfigFromSD();
     #endif
 
-    if (status != 0x00) {
+    // A fatal status means there is nothing to parse.  A non-fatal status
+    // (e.g. CONFIG_LOADED_DEFAULT) still has content that must be parsed —
+    // previously the built-in default config was loaded but never parsed.
+    if (status & 0x80) {
         return status;
     }
 
-    status = parseJson();
-    if (status != 0x00) {
-        return status;
+    uint8_t parseStatus = parseJson();
+    if (parseStatus != 0x00) {
+        return parseStatus;
     }
 
     return status;
@@ -102,6 +105,10 @@ uint8_t JsonConfigHandler::readConfigFromSD() {
 
     int32_t length = f_size(&SDFile);
     printf("JSON config file length = %2ld\n", length);
+    if (length <= 0) {
+        f_close(&SDFile);
+        return makeRemoraStatus(RemoraErrorSource::JSON_CONFIG, RemoraErrorCode::CONFIG_FILE_READ_FAILED, true);
+    }
 
     // std::vector instead of VLA (char rtext[length]) — VLA is a GCC extension,
     // stack-allocating a multi-KB config risks overflow on RP2350's 512 KB SRAM split across cores.
@@ -115,7 +122,7 @@ uint8_t JsonConfigHandler::readConfigFromSD() {
 
     printf("JSON config file read SUCCESS!\n\n");
     // assign() is O(n); the original char-by-char += loop was O(n²) due to repeated string copies.
-    jsonContent.assign(rtext.data(), length);
+    jsonContent.assign(rtext.data(), bytesread);
 
     // Remove comments from next line to print out the JSON config file
     //printf("\n%s\n", jsonContent.c_str());
@@ -131,11 +138,19 @@ uint8_t JsonConfigHandler::readConfigFromFlash() {
     printf("\nLoading JSON configuration file from Flash memory\n");
 
     // read byte 0 to determine length to read
-    jsonLength = *(uint32_t*)(Platform_Config::JSON_storage_start_address);
+    jsonLength = *(volatile uint32_t*)(Platform_Config::JSON_storage_start_address);
+    const uint32_t maxLength = (uint32_t)(Platform_Config::JSON_storage_end_address -
+                                          Platform_Config::JSON_storage_start_address) - sizeof(uint32_t);
 
-    if (jsonLength == 0xFFFFFFFF)
+    // A corrupt length would read past the storage area (and allocate a huge string).
+    if (jsonLength == 0xFFFFFFFF || jsonLength == 0 || jsonLength > maxLength)
     {
-    	printf("Flash storage location is empty - no config file\n");
+        if (jsonLength != 0xFFFFFFFF) {
+            printf("Flash config length %lu is invalid (max %lu) - ignoring it\n",
+                   (unsigned long)jsonLength, (unsigned long)maxLength);
+        } else {
+            printf("Flash storage location is empty - no config file\n");
+        }
     	printf("Loading default configuration\n\n");
 
 		for (uint32_t i = 0; i < sizeof(Config::defaultConfig); i++)
