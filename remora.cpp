@@ -71,8 +71,8 @@ Remora::Remora(std::shared_ptr<CommsHandler> commsHandler,
 
     if (serialTimer) {
         serialThread = std::make_unique<pruThread>("SerialThread");
+        serialTimer->setOwner(serialThread.get());      // before the move — serialTimer is null afterwards
         serialThread->setTimer(std::move(serialTimer));
-        serialTimer->setOwner(serialThread.get());
     }
 
     servoThread->registerModule(comms);
