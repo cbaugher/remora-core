@@ -1,4 +1,5 @@
 #include "pwm.h"
+#include "../configCheck.h"
 
 #define PID_PWM_MAX 256		// 8 bit resolution
 
@@ -7,15 +8,21 @@
 ************************************************************************/
 std::shared_ptr<Module> PWM::create(const JsonObject& config, Remora* instance)
 {
-    volatile float*     variable_pointers[Config::variables];
-
-    int sp = config["SP[i]"];  // when reading this value off the rx buffer, it will return the duty cycle.  
+    int sp = config["SP[i]"] | -1;  // when reading this value off the rx buffer, it will return the duty cycle.  
     int pwmMax = config["PWM Max"];
-    const char* pin = config["PWM Pin"];
-    const char* hardware = config["Hardware PWM"];
-    const char* variable = config["Variable Freq"]; // by default all PWMs are variable.
-    int period_sp = config["Period SP[i]"];
+    const char* pin = config["PWM Pin"] | "";
+    const char* hardware = config["Hardware PWM"] | "True";
+    const char* variable = config["Variable Freq"] | "False";
+    int period_sp = config["Period SP[i]"] | -1;
     int period_us = config["Period us"];
+    bool variable_freq = !strcmp(variable, "True");
+
+    if (!configSlotOk("PWM", "SP[i]", sp, Config::variables)) {
+        return nullptr;
+    }
+    if (variable_freq && !configSlotOk("PWM", "Period SP[i]", period_sp, Config::variables)) {
+        return nullptr;
+    }
 
     //printf("\n%s\n",comment);
     printf("\nCreating PWM at pin %s\n", pin);
@@ -29,18 +36,17 @@ std::shared_ptr<Module> PWM::create(const JsonObject& config, Remora* instance)
        "Period us: %d\n",
        sp, pwmMax, pin, hardware, variable, period_sp, period_us);*/
    
-    // Create pointers for set point variables
+    // Set point holding the duty cycle; the period set point is only read
+    // when "Variable Freq" is set (otherwise it points at the duty and is unused).
+    volatile float* ptrDuty   = &instance->getRxData()->setPoint[sp];
+    volatile float* ptrPeriod = variable_freq ? &instance->getRxData()->setPoint[period_sp] : ptrDuty;
 
-    variable_pointers[sp] = &instance->getRxData()->setPoint[sp];  // sp value will store the duty cycle.  
-    variable_pointers[period_sp] = &instance->getRxData()->setPoint[period_sp]; // todo - if this isn't enabled what does it do, see if we can check for errors. 
-    
     if (!strcmp(hardware, "False")) // Software PWM
     {
         printf("Software PWM not yet supported\n");
     }
 
-    bool variable_freq = !strcmp(variable, "True");
-	return std::make_unique<PWM>(*variable_pointers[period_sp], *variable_pointers[sp], variable_freq, period_us, pwmMax, pin);
+	return std::make_unique<PWM>(*ptrPeriod, *ptrDuty, variable_freq, period_us, pwmMax, pin);
 }
 
 /***********************************************************************
@@ -70,15 +76,16 @@ PWM::PWM(volatile float &_ptrPwmPeriod, volatile float &_ptrPwmPulseWidth, bool 
     }
 
     pwmPulseWidth = *ptrPwmPulseWidth;
+    requestedPulseWidth = pwmPulseWidth;
 
     setPwmMax(pwmMax);
     
     hardware_PWM = new HardwarePWM(pwmPeriod_us, pwmPulseWidth, pin); 
 }
 
-void PWM::setPwmMax(int pwmMax) 
+void PWM::setPwmMax(int max) 
 { 
-    pwmMax = pwmMax; 
+    pwmMax = max;       // was "pwmMax = pwmMax", assigning the parameter to itself
 }
 
 void PWM::update()
@@ -94,10 +101,14 @@ void PWM::update()
         }
     }
 
-    if (*(ptrPwmPulseWidth) != pwmPulseWidth)
+    // Compare with the requested value, not the clamped one: when the request
+    // is outside 0-100% or above PWM Max, pwmPulseWidth is clamped and would
+    // never match, so the hardware was rewritten every servo cycle.
+    if (*(ptrPwmPulseWidth) != requestedPulseWidth)
     {
         // PWM duty has changed
-        pwmPulseWidth = *(ptrPwmPulseWidth);
+        requestedPulseWidth = *(ptrPwmPulseWidth);
+        pwmPulseWidth = requestedPulseWidth;
         recalculate_pulsewidth();
     } 
 }

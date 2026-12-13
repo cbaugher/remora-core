@@ -23,7 +23,8 @@ class PWM : public Module
 		volatile float *ptrPwmPulseWidth; 	// pointer to the data source
 
         float pwmPeriod_us;                      // Period (us)
-        float pwmPulseWidth;                // Pulse width (%)
+        float pwmPulseWidth;                // Pulse width (%), after clamping
+        float requestedPulseWidth;          // last value read from the set point
 
 		bool variable_freq;
 
