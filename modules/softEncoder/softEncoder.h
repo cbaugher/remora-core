@@ -10,7 +10,7 @@
  * @brief Quadrature decoding in software, run in the base thread.
  *
  * Same count and index behaviour as the QEI module (see qei.h); use QEI where
- * PIO state machines are available — it does not miss edges at high rates.
+ * the HAL supports it — it does not miss edges at high rates.
  */
 
 class SoftEncoder : public Module

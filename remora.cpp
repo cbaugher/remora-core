@@ -19,7 +19,7 @@
 
 #include "remora.h"
 #include "../irqHandlers.h"
-#include "../remora-hal/hal_watchdog.h"
+#include "halHooks.h"
 #include "interrupt/interrupt.h"
 #include "json/jsonConfigHandler.h"
 
@@ -134,7 +134,7 @@ void Remora::handleStartState()
         startThread(servoThread, "Servo");
         startThread(baseThread, "Base");
         threadsRunning = true;
-        hal_watchdog_start(Config::watchdogTimeoutMs);
+        hal_watchdog_start();
     }
 
     transitionToState(ST_IDLE);
@@ -186,7 +186,7 @@ void Remora::run()
 {
     while (true) {
         updateHeader();
-        hal_watchdog_service();     // feeds only if servo thread + Core 1 beat too
+        hal_watchdog_service();     // optional HAL hardware watchdog (halHooks.h)
 
         // Reset request (Reset Pin module, rising edge, latched).  Honoured in
         // every state, including Idle with comms down and after a fatal error,

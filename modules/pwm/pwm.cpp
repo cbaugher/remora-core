@@ -1,5 +1,6 @@
 #include "pwm.h"
 #include "../moduleConfig.h"
+#include "../../halHooks.h"
 
 using namespace ModuleConfig;
 
@@ -41,8 +42,8 @@ std::shared_ptr<Module> PWM::create(const JsonObject& config, Remora* instance)
 
 	auto pwm = std::make_unique<PWM>(ptrPeriod, instance->getRxData()->setPoint[sp], instance->getOutputsSafe(),
 	                                 variable_freq, period_us, pwmMax, safe_duty, pin);
-	if (drive_ma != 0 && !pwm->setDriveStrength(drive_ma)) {
-	    printf("Warning: PWM \"Drive mA\" must be 2, 4, 8 or 12; left at default\n");
+	if (drive_ma != 0 && !hal_set_pin_drive(pin, drive_ma)) {
+	    printf("Warning: PWM \"Drive mA\" %d not supported on this hardware; left at default\n", drive_ma);
 	}
 	return pwm;
 }
@@ -75,11 +76,6 @@ PWM::PWM(volatile float* _ptrPwmPeriod, volatile float &_ptrPwmPulseWidth, volat
     // Start at the safe duty — the board is always safe at power-up.
     hardware_PWM = new HardwarePWM((uint32_t)pwmPeriod_us, safeDuty, pin);
     applyDuty(safeDuty);
-}
-
-bool PWM::setDriveStrength(int mA)
-{
-    return hardware_PWM && hardware_PWM->setDriveStrength(mA);
 }
 
 void PWM::setPwmMax(int max)

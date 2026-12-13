@@ -10,7 +10,7 @@
 class CommsHandler : public Module {
 private:
 	std::unique_ptr<CommsInterface> interface;
-	volatile bool data;          // set by the comms ISR (Core 1) on every valid packet, cleared by the servo thread
+	volatile bool data;          // set by the comms ISR on every valid packet, cleared by the servo thread
 	uint32_t noDataCount;        // servo cycles since the last valid packet
 	uint32_t timeoutCycles;      // servo cycles without a valid packet before comms is declared lost
 	volatile bool status;        // comms alive

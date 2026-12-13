@@ -18,7 +18,6 @@
 #include "softEncoder/softEncoder.h"
 #include "qei/qei.h"
 #include "outputEnable/outputEnable.h"
-#include "pioStepgen/pioStepgen.h"
 
 #include "moduleInterrupt.h"
 

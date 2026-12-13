@@ -7,7 +7,7 @@
 #include "remora-hal/hardware_qei/hardware_qei.h"
 
 /*
- * Hardware quadrature encoder (PIO on RP2350).
+ * Hardware quadrature encoder (implemented by the HAL).
  *
  * The count goes to txData.encoderCount[slot] as a signed 32-bit integer and
  * is updated every servo cycle — it is never frozen.
@@ -19,7 +19,7 @@
  * until the host clears its arm bit.
  *
  * "Index Invert": "True" latches on the falling edge, for boards whose input
- * buffers invert the index (RP23-PP2-E).  Default "False" (rising edge).
+ * buffers invert the index.  Default "False" (rising edge).
  */
 class QEI : public Module
 {

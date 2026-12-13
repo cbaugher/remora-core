@@ -22,9 +22,8 @@
  *                    (before the host connects, on comms loss, while the host
  *                    has not enabled outputs).  Default 0.  For a +/-10 V
  *                    servo command where 50% is 0 V, set 50.
- *   "Drive mA"       optional pad drive strength: 2, 4 (default), 8 or 12.
- *                    RP23-SV-P (GP1) and RP23-ST-P (GP33) set 8: the spindle PWM
- *                    drives two opto LEDs.
+ *   "Drive mA"       optional pad drive strength in mA, if the HAL supports
+ *                    it (hal_set_pin_drive); e.g. for a pin driving two LEDs.
  */
 class PWM : public Module
 {
@@ -56,7 +55,6 @@ class PWM : public Module
 		virtual void slowUpdate(void);      // Module default interface
 
 		void setPwmMax(int);
-		bool setDriveStrength(int mA);
 		float getPwmPeriod(void) { return pwmPeriod_us; }
 		float getPwmPulseWidth(void) { return requestedDuty; }
 };

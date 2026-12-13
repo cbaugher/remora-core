@@ -7,7 +7,7 @@
 #include "../../modules/module.h"
 #include "../../../remora-hal/pin/pin.h"
 
-// Reset request input (e.g. RP23-SV-P GP15 from Pi GPIO25, LinuxCNC
+// Reset request input (e.g. from a host GPIO driven by LinuxCNC
 // remora.PRU-reset).  A rising edge, sampled every servo tick, reboots the
 // board from any state once the threads are running, including when comms
 // are down.

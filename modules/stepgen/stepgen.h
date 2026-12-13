@@ -14,8 +14,8 @@
  * Software step generator in the Base thread.  STEP is held high for
  * "Step Ticks" ticks and low for at least as long; DIR changes "Dir Setup
  * Ticks" ticks before the next STEP edge.  Defaults (1 / 1) at a 40 kHz base
- * thread: 25 µs pulse, 25 µs dir setup, max 20 kHz.  Use "PIO Stepgen" for
- * higher rates and exact µs timing.
+ * thread: 25 µs pulse, 25 µs dir setup, max 20 kHz.  Use a HAL hardware
+ * stepgen, where the HAL provides one, for higher rates and exact µs timing.
  */
 class Stepgen : public Module
 {

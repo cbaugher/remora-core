@@ -1,6 +1,7 @@
 
 #include "moduleList.h"
 #include "moduleFactory.h"
+#include "../halHooks.h"
 
 
 // Create module based on thread and type
@@ -33,8 +34,6 @@ std::shared_ptr<Module> ModuleFactory::createModule(const char* _tname,
             return QEI::create(config, instance);
         } else if (strcmp(_mtype, "Output Enable") == 0) {
             return OutputEnable::create(config, instance);
-        } else if (strcmp(_mtype, "PIO Stepgen") == 0) {
-            return PioStepgen::create(config, instance);
         }
     } else if (strcmp(_tname, "On load") == 0) {
     	if (strcmp(_mtype, "TMC2208") == 0) {
@@ -44,6 +43,13 @@ std::shared_ptr<Module> ModuleFactory::createModule(const char* _tname,
     	} else if (strcmp(_mtype, "TMC5160") == 0) {
     		return TMC5160::create(config, instance);
     	}
+    }
+
+    // Modules provided by the HAL (processor-specific hardware).
+    bool handled = false;
+    std::shared_ptr<Module> halModule = hal_create_module(_tname, _mtype, config, instance, handled);
+    if (handled) {
+        return halModule;
     }
 
     printf("Error: Unknown thread '%s' or module type '%s' for that thread\n", _tname, _mtype);
