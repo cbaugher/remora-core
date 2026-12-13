@@ -11,7 +11,7 @@ class CommsHandler : public Module {
 private:
 	std::unique_ptr<CommsInterface> interface;
 	volatile bool data;  // written by Core 1 comms ISR, read by Core 0 servo thread
-	uint8_t noDataCount;
+	uint32_t noDataCount;   // must hold Config::dataErrMax (500); uint8_t wrapped at 255 and never timed out
 	bool status;
 
 public:
