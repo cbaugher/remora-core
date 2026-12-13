@@ -53,8 +53,8 @@ private:
     uint32_t servoFreq;
     uint32_t serialFreq;
 
-    uint8_t remoraStatus;
-    bool fatalErrorHandled;
+    uint8_t remoraStatus = 0;
+    bool fatalErrorHandled = false;
 
     bool threadsRunning = false;
 
