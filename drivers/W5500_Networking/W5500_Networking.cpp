@@ -200,7 +200,17 @@ namespace network
         uint32_t exact_hdr = 0;  // exact header to send, forced after pbuf_take
 
         assert(((uintptr_t)network::ptr_eth_comms->ptrRxData % alignof(rxData_t)) == 0);
-        memcpy((void *)network::ptr_eth_comms->ptrRxData, p->payload, p->len);
+
+        // Accept only whole packets of exactly Config::dataBuffSize bytes.
+        // Copying p->len bytes unchecked overran rxData for any larger datagram
+        // on this port; pbuf_copy_partial() also handles chained pbufs.
+        if (p->tot_len != Config::dataBuffSize ||
+            pbuf_copy_partial(p, (void *)network::ptr_eth_comms->ptrRxData,
+                              Config::dataBuffSize, 0) != Config::dataBuffSize)
+        {
+            pbuf_free(p);
+            return;
+        }
 
         uint32_t rxHdr = network::ptr_eth_comms->ptrRxData->header;
         if (rxHdr == Config::pruRead)
@@ -217,7 +227,10 @@ namespace network
         }
         else
         {
+            // Unknown header: no reply (previously an empty datagram was sent).
             printf("[UDP] unknown hdr=0x%08x\n", rxHdr);
+            pbuf_free(p);
+            return;
         }
 
         // allocate pbuf from RAM
