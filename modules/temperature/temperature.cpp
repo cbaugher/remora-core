@@ -1,4 +1,5 @@
 #include "temperature.h"
+#include "../configCheck.h"
 
 
 std::shared_ptr<Module> Temperature::create(const JsonObject& config, Remora* instance)
@@ -8,14 +9,17 @@ std::shared_ptr<Module> Temperature::create(const JsonObject& config, Remora* in
     
     printf("%s\n",comment);
 
-    int pv = config["PV[i]"];
-    const char* sensor = config["Sensor"];
+    int pv = config["PV[i]"] | -1;
+    const char* sensor = config["Sensor"] | "";
+    if (!configSlotOk("Temperature", "PV[i]", pv, Config::variables)) {
+        return nullptr;
+    }
 
     volatile float* ptrProcessVariable = &instance->getTxData()->processVariable[pv];
 
     if (!strcmp(sensor, "Thermistor"))
     {
-        const char* pinSensor = config["Thermistor"]["Pin"];
+        const char* pinSensor = config["Thermistor"]["Pin"] | "";
         float beta =  config["Thermistor"]["beta"];
         int r0 = config["Thermistor"]["r0"];
         int t0 = config["Thermistor"]["t0"];

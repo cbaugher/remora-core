@@ -5,7 +5,7 @@ std::shared_ptr<Module> ResetPin::create(const JsonObject& config, Remora* insta
 	const char* comment = config["Comment"];
 	printf("%s\n", comment);
 
-	const char* pin = config["Pin"];
+	const char* pin = config["Pin"] | "";
 	printf("Make Reset Pin at pin %s\n", pin);
 
 	return std::make_unique<ResetPin>(instance->getReset(), pin);

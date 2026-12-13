@@ -1,4 +1,5 @@
 #include "stepgen.h"
+#include "../configCheck.h"
 
 
 std::shared_ptr<Module> Stepgen::create(const JsonObject& config, Remora* instance)
@@ -8,10 +9,14 @@ std::shared_ptr<Module> Stepgen::create(const JsonObject& config, Remora* instan
 
 	    printf("%s\n", comment);
 
-	    int joint = config["Joint Number"];
-	    const char* enable = config["Enable Pin"];
-	    const char* step = config["Step Pin"];
-	    const char* dir = config["Direction Pin"];
+	    int joint = config["Joint Number"] | -1;
+	    const char* enable = config["Enable Pin"] | "";
+	    const char* step = config["Step Pin"] | "";
+	    const char* dir = config["Direction Pin"] | "";
+
+	    if (!configSlotOk("Stepgen", "Joint Number", joint, Config::joints)) {
+	        return nullptr;
+	    }
 
 	    // Configure pointers to data source and feedback location
 	    volatile int32_t* ptrJointFreqCmd = &instance->getRxData()->jointFreqCmd[joint];

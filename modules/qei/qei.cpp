@@ -1,4 +1,5 @@
 #include "qei.h"
+#include "../configCheck.h"
 
 /***********************************************************************
                 MODULE CONFIGURATION AND CREATION FROM JSON     
@@ -8,10 +9,17 @@ std::shared_ptr<Module> QEI::create(const JsonObject& config, Remora* instance)
     const char* comment = config["Comment"];
     printf("%s\n",comment);
 
-    const char* modifier = config["Modifier"];
-    int pv = config["PV[i]"];
-    int dataBit = config["Data Bit"];
-    const char* index = config["Enable Index"];
+    const char* modifier = config["Modifier"] | "";
+    int pv = config["PV[i]"] | -1;
+    int dataBit = config["Data Bit"] | -1;
+    const char* index = config["Enable Index"] | "False";
+
+    if (!configSlotOk("QEI", "PV[i]", pv, Config::variables)) {
+        return nullptr;
+    }
+    if (!strcmp(index, "True") && !configSlotOk("QEI", "Data Bit", dataBit, configDataBits)) {
+        return nullptr;
+    }
 
     // Read pin assignments from JSON ("GPn" format, e.g. "GP14")
     const char* chAStr   = config["ChA Pin"]   | "GP14";

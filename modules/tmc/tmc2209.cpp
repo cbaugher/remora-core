@@ -15,7 +15,7 @@ std::shared_ptr<Module> TMC2209::create(const JsonObject& config, Remora* instan
     uint16_t current = config["Current"];
     uint16_t microsteps = config["Microsteps"];
     uint16_t stall = config["Stall sensitivity"];
-    bool stealthchop = (strcmp(config["Stealth chop"], "on") == 0);
+    bool stealthchop = (strcmp(config["Stealth chop"] | "off", "on") == 0);
 
     return std::make_shared<TMC2209>(std::move(RxPin), RSense, address, current, microsteps, stealthchop, stall, instance);
 }

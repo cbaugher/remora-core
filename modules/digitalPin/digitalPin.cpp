@@ -1,11 +1,16 @@
 #include "digitalPin.h"
+#include "../configCheck.h"
 
 std::shared_ptr<Module> DigitalPin::create(const JsonObject& config, Remora* instance) {
-	const char* pin = config["Pin"];
-	const char* mode = config["Mode"];
-	const char* invert = config["Invert"];
-	const char* modifier = config["Modifier"];
-	int dataBit = config["Data Bit"];
+	const char* pin = config["Pin"] | "";
+	const char* mode = config["Mode"] | "";
+	const char* invert = config["Invert"] | "";
+	const char* modifier = config["Modifier"] | "";
+	int dataBit = config["Data Bit"] | -1;
+
+	if (!configSlotOk("Digital Pin", "Data Bit", dataBit, configDataBits)) {
+		return nullptr;
+	}
 
 	int mod;
 	bool inv;

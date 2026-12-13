@@ -2,7 +2,7 @@
 
 
 std::shared_ptr<Module> Blink::create(const JsonObject& config, Remora* instance) {
-    const char* pin = config["Pin"];
+    const char* pin = config["Pin"] | "";
     int frequency = config["Frequency"];
     uint32_t threadFreq = config["ThreadFreq"];
     

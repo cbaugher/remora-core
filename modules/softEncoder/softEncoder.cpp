@@ -1,4 +1,5 @@
 #include "softEncoder.h"
+#include "../configCheck.h"
 
 /***********************************************************************
                 MODULE CONFIGURATION AND CREATION FROM JSON     
@@ -8,12 +9,19 @@ std::shared_ptr<Module> SoftEncoder::create(const JsonObject& config, Remora* in
     const char* comment = config["Comment"];
     printf("%s\n",comment);
 
-    int pv = config["PV[i]"];
-    const char* pinA = config["ChA Pin"];
-    const char* pinB = config["ChB Pin"];
-    const char* pinI = config["Index Pin"];
-    int dataBit = config["Data Bit"];
-    const char* modifier = config["Modifier"];
+    int pv = config["PV[i]"] | -1;
+    const char* pinA = config["ChA Pin"] | "";
+    const char* pinB = config["ChB Pin"] | "";
+    const char* pinI = config["Index Pin"] | "";
+    int dataBit = config["Data Bit"] | -1;
+    const char* modifier = config["Modifier"] | "";
+
+    if (!configSlotOk("Encoder", "PV[i]", pv, Config::variables)) {
+        return nullptr;
+    }
+    if (pinI[0] != '\0' && !configSlotOk("Encoder", "Data Bit", dataBit, configDataBits)) {
+        return nullptr;
+    }
 
     printf("Creating Software Encoder at pins %s and %s\n", pinA, pinB);
 

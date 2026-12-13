@@ -13,7 +13,7 @@ std::shared_ptr<Module> TMC2208::create(const JsonObject& config, Remora* instan
     float RSense = config["RSense"];
     uint16_t current = config["Current"];
     uint16_t microsteps = config["Microsteps"];
-    bool stealthchop = (strcmp(config["Stealth chop"], "on") == 0);
+    bool stealthchop = (strcmp(config["Stealth chop"] | "off", "on") == 0);
 
     return std::make_shared<TMC2208>(std::move(RxPin), RSense, current, microsteps, stealthchop, instance);
 }

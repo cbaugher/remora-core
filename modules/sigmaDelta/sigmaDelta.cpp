@@ -1,4 +1,5 @@
 #include "sigmaDelta.h"
+#include "../configCheck.h"
 #include <algorithm>
 #include <cstdio>
 
@@ -9,8 +10,11 @@ std::shared_ptr<Module> SigmaDelta::create(const JsonObject& config, Remora* ins
     const char* comment = config["Comment"];
     printf("%s\n", comment);
 
-    int spIndex = config["SP[i]"];
-    const char* pin = config["SD Pin"];
+    int spIndex = config["SP[i]"] | -1;
+    const char* pin = config["SD Pin"] | "";
+    if (!configSlotOk("Sigma Delta", "SP[i]", spIndex, Config::variables)) {
+        return nullptr;
+    }
 
     // Get pointer to the setpoint from the Remora instance
     volatile float* ptrSP = &instance->getRxData()->setPoint[spIndex];

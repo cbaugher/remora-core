@@ -1,14 +1,18 @@
 #include "analogPin.h"
+#include "../configCheck.h"
 
 std::shared_ptr<Module> AnalogPin::create(const JsonObject& config, Remora* instance)
 {
     const char* comment = config["Comment"];    
     printf("%s\n", comment);
 
-    int pv = config["PV[i]"];
+    int pv = config["PV[i]"] | -1;
+    if (!configSlotOk("Analog Pin", "PV[i]", pv, Config::variables)) {
+        return nullptr;
+    }
     volatile float* ptrProcessVariable = &instance->getTxData()->processVariable[pv];
 	
-    const char* pin = config["Pin"];
+    const char* pin = config["Pin"] | "";
     printf("Creating AnalogPin module: Pin=%s\n", pin);
 
     return std::make_unique<AnalogPin>(*ptrProcessVariable, pin);
