@@ -39,7 +39,7 @@ private:
 
     volatile txData_t*  ptrTxData;
     volatile rxData_t*  ptrRxData;
-    bool reset = false;
+    volatile bool reset = false;   // set by the Reset Pin module in the servo thread, read by run()
 
     std::unique_ptr<JsonConfigHandler> configHandler;
     std::shared_ptr<CommsHandler> comms;
