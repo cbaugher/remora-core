@@ -199,7 +199,7 @@ namespace lwip
     uint32_t ethernet_frame_crc(const uint8_t *data, int length);    
 }
 
-namespace wiznet 
+namespace wiznet
 {
     /**
      * ----------------------------------------------------------------------------------------------------

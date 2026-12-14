@@ -50,22 +50,9 @@ namespace network
         // Set ethernet chip MAC address
         setSHAR(lwip::mac);
 
-#ifndef W5500_CLONE_CHIP
-        // Genuine WIZnet W5500 only: software PHY reset to ensure a clean
-        // autonegotiation state after the MAC address is programmed.
-        //
-        // This must NOT be used with clone chips: wizphy_reset() toggles the
-        // PHYCFGR RST bit with no delay, so the PHY link drops and has not
-        // recovered by the time socket() is called below.  On clone silicon
-        // this causes the MACRAW socket OPEN command to latch at an undefined
-        // status (observed: 0x0c) instead of SOCK_MACRAW (0x42), silently
-        // disabling all Ethernet frame reception.  The hardware RST-pin reset
-        // performed inside wizchip_initialize() above is sufficient for clone
-        // chips and the software reset can be omitted entirely.
-        //
-        // On genuine W5500 we add an explicit PHY link-up poll after the reset
-        // (wizphy_reset itself has no wait) to guarantee link is up before
-        // socket() is called.  Controlled by W5500_CLONE_CHIP in CMakeLists.txt.
+        // Apply SW PHY reset (for genuine WIZnet W5500).
+        // Clone chips with the PHY-reset bug will cause the MACRAW socket to
+        // latch at 0x0c instead of 0x42; we detect that below and re-init.
         ctlwizchip(CW_RESET_PHY, 0);
         {
             uint8_t phy_link;
@@ -73,7 +60,6 @@ namespace network
                 if (ctlwizchip(CW_GET_PHYLINK, (void *)&phy_link) == -1) break;
             } while (phy_link == PHY_LINK_OFF);
         }
-#endif
 
         // Initialize LWIP in NO_SYS mode
         lwip_init();
@@ -97,16 +83,34 @@ namespace network
         // MACRAW socket open
         lwip::retval = socket(SOCKET_MACRAW, Sn_MR_MACRAW, PORT_LWIPERF, 0x00);
 
-        if (lwip::retval < 0)
+        uint8_t sock_status = 0;
+        if (lwip::retval >= 0)
+            getsockopt(SOCKET_MACRAW, SO_STATUS, &sock_status);
+
+        if (sock_status != 0x42)
         {
-            printf("MACRAW socket open failed, retval=%d\n", (int)lwip::retval);
+            // Clone chip: SW PHY reset caused MACRAW socket to latch at bad status.
+            // Hardware-reset the W5500 and re-initialize without SW PHY reset.
+            printf("[ETH] Clone chip detected (sock_status=0x%02x after SW PHY reset)\n", sock_status);
+            printf("[ETH] Re-initializing without SW PHY reset\n");
+
+            wiznet::wizchip_reset();
+            wiznet::wizchip_initialize();
+            wiznet::wizchip_check();
+            setSHAR(lwip::mac);
+            // No CW_RESET_PHY — clone chip does not tolerate it
+
+            lwip::retval = socket(SOCKET_MACRAW, Sn_MR_MACRAW, PORT_LWIPERF, 0x00);
+            sock_status = 0;
+            if (lwip::retval >= 0)
+                getsockopt(SOCKET_MACRAW, SO_STATUS, &sock_status);
+
+            printf("[ETH] After re-init: sock_status=0x%02x (%s)\n", sock_status,
+                   sock_status == 0x42 ? "OK" : "STILL BAD");
         }
         else
         {
-            uint8_t sock_status = 0;
-            getsockopt(SOCKET_MACRAW, SO_STATUS, &sock_status);
-            if (sock_status != 0x42)
-                printf("MACRAW socket status unexpected: 0x%02x (expected 0x42)\n", sock_status);
+            printf("[ETH] W5500 genuine/compatible chip (sock_status=0x%02x)\n", sock_status);
         }
 
         // Set the default interface and bring it up
@@ -541,23 +545,25 @@ namespace wiznet
             while (1);
         }
     #elif (_WIZCHIP_ == W5500)
-        // Retry up to 5 times before halting.  A single bad read is common on
-        // flying-wire setups where SPI signal integrity is marginal; retrying
-        // distinguishes a transient glitch from a genuine chip fault.
-        // On a PCB with short traces this should always pass on the first attempt.
+        // Accepts 0x03 (some clone silicon) and 0x04 (genuine WIZnet / most clones).
+        // Retries up to 5× for marginal SPI signal integrity.
+        // Clone chip identity is determined behaviorally in EthernetInit() via MACRAW
+        // socket status after SW PHY reset — not by VERSIONR.
         uint8_t ver = 0;
         for (int attempt = 1; attempt <= 5; attempt++)
         {
             ver = getVERSIONR();
-            if (ver == 0x04)
+            if (ver == 0x04 || ver == 0x03)
             {
                 if (attempt > 1)
-                    printf(" VERSIONR OK on attempt %d\n", attempt);
+                    printf(" VERSIONR OK (0x%02x) on attempt %d\n", ver, attempt);
+                else
+                    printf(" VERSIONR=0x%02x\n", ver);
                 return;
             }
-            printf(" VERSIONR attempt %d/5: 0x%02x (expected 0x04)\n", attempt, ver);
+            printf(" VERSIONR attempt %d/5: 0x%02x (expected 0x03 or 0x04)\n", attempt, ver);
         }
-        printf(" ACCESS ERR : VERSION != 0x04 after 5 attempts\n");
+        printf(" ACCESS ERR : VERSIONR unrecognised after 5 attempts\n");
         while (1);
     #endif
     }
