@@ -187,6 +187,7 @@ void Remora::run()
     while (true) {
         updateHeader();
         hal_watchdog_service();     // optional HAL hardware watchdog (halHooks.h)
+        hal_main_loop_tasks();      // optional HAL main-loop work, e.g. polling a network stack
 
         // Reset request (Reset Pin module, rising edge, latched).  Honoured in
         // every state, including Idle with comms down and after a fatal error,
@@ -207,7 +208,7 @@ void Remora::run()
                 fatalErrorHandled = true;
             }
 
-            continue;   // comms->tasks() runs on Core 1; nothing for Core 0 to do here
+            continue;   // comms runs on Core 1 (RP2350) or in hal_main_loop_tasks()
         }
 
         switch (currentState) {
@@ -234,7 +235,8 @@ void Remora::run()
                 break;
         }
 
-        // comms->tasks() runs on Core 1 — not called here
+        // comms->tasks() is not called here: comms runs on Core 1 (RP2350) or is
+        // polled by the HAL in hal_main_loop_tasks() (single-core HALs).
     }
 }
 

@@ -29,6 +29,13 @@ std::shared_ptr<Module> hal_create_module(const char* thread, const char* type,
 void hal_watchdog_start();
 void hal_watchdog_service();
 
+// Main-loop work for the HAL: called on every pass of Remora::run()'s main
+// loop, in every state (including after a fatal error, so the host can still
+// read the status).  A single-core HAL with no comms core polls its network
+// stack here (e.g. lwIP on the i.MX RT1062); HAL diagnostics that print can
+// also live here.  Runs in thread mode, never from an ISR.  Default: nothing.
+void hal_main_loop_tasks();
+
 // Pad drive strength for an output pin, in mA (config key "Drive mA").
 // Returns false if the value or the feature isn't supported.  Default: false.
 bool hal_set_pin_drive(const std::string& pin, int mA);
