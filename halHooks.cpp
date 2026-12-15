@@ -20,6 +20,8 @@ REMORA_WEAK void hal_watchdog_start() {}
 
 REMORA_WEAK void hal_watchdog_service() {}
 
+REMORA_WEAK void hal_main_loop_tasks() {}
+
 REMORA_WEAK bool hal_set_pin_drive(const std::string&, int)
 {
     return false;
