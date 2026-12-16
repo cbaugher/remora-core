@@ -1,5 +1,6 @@
 #include "stepgen.h"
 #include "../moduleConfig.h"
+#include "../../halHooks.h"
 
 
 std::shared_ptr<Module> Stepgen::create(const JsonObject& config, Remora* instance)
@@ -25,6 +26,14 @@ std::shared_ptr<Module> Stepgen::create(const JsonObject& config, Remora* instan
 	    const char* enable = ModuleConfig::strOr(config["Enable Pin"], "");
 	    const char* step = ModuleConfig::strOr(config["Step Pin"], "");
 	    const char* dir = ModuleConfig::strOr(config["Direction Pin"], "");
+	    const char* enableActive = ModuleConfig::strOr(config["Enable Active"], "Low");
+	    bool enableActiveHigh = false;
+	    if (!strcmp(enableActive, "High") || !strcmp(enableActive, "high")) {
+	        enableActiveHigh = true;
+	    } else if (strcmp(enableActive, "Low") && strcmp(enableActive, "low")) {
+	        printf("Error: Stepgen \"Enable Active\" must be \"Low\" or \"High\". Module not created.\n");
+	        return nullptr;
+	    }
 
 	    if (!ModuleConfig::slotOk("Stepgen", "Joint Number", joint, Config::joints)) {
 	        return nullptr;
@@ -43,6 +52,11 @@ std::shared_ptr<Module> Stepgen::create(const JsonObject& config, Remora* instan
 	    auto stepgen = std::make_unique<Stepgen>(threadFreq, joint, enable, step, dir, Config::stepBit, *ptrJointFreqCmd, *ptrJointFeedback, *ptrJointEnable, usesModulePost);
 	    stepgen->setSafePointer(instance->getOutputsSafe());
 	    stepgen->setTiming(stepTicks, dirSetupTicks);
+	    stepgen->setEnableActiveHigh(enableActiveHigh);
+	    if (enable[0] != '\0') {
+	        hal_register_safe_level(enable, !enableActiveHigh);   // disabled level
+	        printf("Stepgen joint %d: enable %s active %s\n", joint, enable, enableActiveHigh ? "high" : "low");
+	    }
 	    printf("Stepgen joint %d: step %d tick(s), dir setup %d tick(s), max %lu steps/s\n",
 	           joint, stepTicks, dirSetupTicks, (unsigned long)(threadFreq / (2u * (uint32_t)stepTicks)));
 	    return stepgen;
@@ -81,6 +95,7 @@ Stepgen::Stepgen(int32_t _threadFreq, int _jointNumber, const char* _enable, con
       frequencyScale(1.0f * (1 << _stepBit) / _threadFreq),  // Frequency scaling without unnecessary cast
       mask(1 << _jointNumber),  // Mask for checking the joint number
       isEnabled(false),
+      enableActiveHigh(false),
       isForward(false),
       isStepping(false),
       ptrSafe(nullptr),
@@ -94,6 +109,15 @@ Stepgen::Stepgen(int32_t _threadFreq, int _jointNumber, const char* _enable, con
       dirKnown(false)
 {
 	usesModulePost = _usesModulePost;
+}
+
+// Called by create() right after construction: drives the enable pin to
+// its disabled level at once, so the driver stays off until the Base thread
+// enables it.
+void Stepgen::setEnableActiveHigh(bool high)
+{
+	enableActiveHigh = high;
+	enablePin.set(!enableActiveHigh);
 }
 
 /**
@@ -142,7 +166,7 @@ void Stepgen::makePulses()
     isEnabled = !(ptrSafe && *ptrSafe) && ((*(ptrJointEnable) & mask) != 0);
     if (!isEnabled)
     {
-        enablePin.set(true);  	// Disable the driver if not enabled
+        enablePin.set(!enableActiveHigh);	// Disable the driver if not enabled
         stepPin.set(false);
         isStepping = false;
         highLeft = lowLeft = dirLeft = 0;
@@ -150,7 +174,7 @@ void Stepgen::makePulses()
         return;
     }
 
-    enablePin.set(false); 		// Enable the driver
+    enablePin.set(enableActiveHigh);	// Enable the driver
 
     // DDS: one step each time bit stepBit of the accumulator toggles.
     frequencyCommand = *ptrFrequencyCommand;

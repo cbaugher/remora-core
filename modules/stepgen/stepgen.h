@@ -16,6 +16,9 @@
  * Ticks" ticks before the next STEP edge.  Defaults (1 / 1) at a 40 kHz base
  * thread: 25 µs pulse, 25 µs dir setup, max 20 kHz.  Use a HAL hardware
  * stepgen, where the HAL provides one, for higher rates and exact µs timing.
+ *
+ * "Enable Active": "Low" (default) or "High", the enable pin level that
+ * turns the driver on; it depends on the driver and its wiring.
  */
 class Stepgen : public Module
 {
@@ -42,6 +45,7 @@ private:
 	int mask;                      			/**< Mask for enabling the step generator for specific joint */
 
 	bool isEnabled;                			/**< Flag indicating whether the step generator is enabled */
+	bool enableActiveHigh;         			/**< enable pin level that turns the driver on */
 	bool isForward;                			/**< Current direction (forward or backward) */
 	bool isStepping;               			/**< Flag indicating whether stepping is occurring */
 	volatile bool* ptrSafe;        			/**< Remora::outputsSafe */
@@ -68,6 +72,7 @@ public:
 	void updatePost(void) override;
 	void slowUpdate(void) override;
 	void setEnabled(bool state);
+	void setEnableActiveHigh(bool high);
 	void setSafePointer(volatile bool* p) { ptrSafe = p; }
 	void setTiming(int stepTicks_, int dirSetupTicks_) { stepTicks = stepTicks_; dirSetupTicks = dirSetupTicks_; }
 

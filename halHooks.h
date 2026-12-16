@@ -40,4 +40,11 @@ void hal_main_loop_tasks();
 // Returns false if the value or the feature isn't supported.  Default: false.
 bool hal_set_pin_drive(const std::string& pin, int mA);
 
+// Safe level of an output pin, as the config sets it: a Stepgen's enable pin
+// at its disabled level ("Enable Active"), a Digital Pin output at its "off"
+// level ("Invert").  Called while the modules load.  A HAL can drive these
+// levels at reset or on a fault, before the config is read again.
+// Default: ignored.
+void hal_register_safe_level(const std::string& pin, bool level);
+
 #endif
