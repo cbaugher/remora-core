@@ -22,27 +22,44 @@ std::shared_ptr<Module> QEI::create(const JsonObject& config, Remora* instance)
     const char* idxStr = strOr(config["Index Pin"], "");
     bool indexEnabled  = isTrue(config["Enable Index"]) || (idxStr[0] != '\0' && config["Enable Index"].isNull());
 
+#ifdef HARDWARE_QEI_PIN_NAMES
+    // The HAL takes the pin names as written in config.txt and checks them
+    // itself (which pins can reach its encoder hardware is HAL knowledge);
+    // Hardware_QEI::ok() is false if it can't use them.
+    if (chAStr[0] == '\0' || chBStr[0] == '\0') {
+        printf("Error: QEI needs \"ChA Pin\" and \"ChB Pin\". Module not created.\n");
+        return nullptr;
+    }
+    if (indexEnabled && idxStr[0] == '\0') {
+        printf("Warning: QEI index enabled but no \"Index Pin\"; index disabled\n");
+        indexEnabled = false;
+    }
+    std::string indexPin = indexEnabled ? idxStr : "";
+#else
+    // RP2350-style HAL: GPIO numbers parsed from "GPn" names.
     if (strncmp(chAStr, "GP", 2) || strncmp(chBStr, "GP", 2)) {
         printf("Error: QEI needs \"ChA Pin\" and \"ChB Pin\" (e.g. \"GP3\", \"GP4\"). Module not created.\n");
         return nullptr;
     }
-    int chAPin   = atoi(chAStr + 2);
-    int chBPin   = atoi(chBStr + 2);
-    int indexPin = (indexEnabled && !strncmp(idxStr, "GP", 2)) ? atoi(idxStr + 2) : -1;
-
-    if (indexEnabled && indexPin < 0) {
+    if (indexEnabled && strncmp(idxStr, "GP", 2)) {
         printf("Warning: QEI index enabled but no valid \"Index Pin\"; index disabled\n");
+        indexEnabled = false;
     }
+    std::string indexPin = indexEnabled ? idxStr : "";
+#endif
 
     int mod = parseModifier(config["Modifier"]);
     bool indexInvert = isTrue(config["Index Invert"]);
 
-    printf("Creating QEI: ChA=GP%d ChB=GP%d slot=%d%s\n", chAPin, chBPin, slot,
-           indexPin >= 0 ? (indexInvert ? " (index, falling edge)" : " (index)") : "");
+    printf("Creating QEI: ChA=%s ChB=%s slot=%d%s%s\n", chAStr, chBStr, slot,
+           indexPin.empty() ? "" : " index=", indexPin.c_str());
+    if (!indexPin.empty() && indexInvert) {
+        printf("  index on the falling edge\n");
+    }
 
-    auto qei = std::make_shared<QEI>(instance->getTxData()->encoderCount[slot], slot, indexPin >= 0,
+    auto qei = std::make_shared<QEI>(instance->getTxData()->encoderCount[slot], slot, !indexPin.empty(),
                                      instance->getRxData()->indexEnable, instance->getTxData()->indexLatched,
-                                     mod, chAPin, chBPin, indexPin, indexInvert);
+                                     mod, chAStr, chBStr, indexPin, indexInvert);
     if (!qei->ok()) {
         printf("Error: QEI hardware could not be allocated. Module not created.\n");
         return nullptr;
@@ -56,7 +73,8 @@ std::shared_ptr<Module> QEI::create(const JsonObject& config, Remora* instance)
 
 QEI::QEI(volatile int32_t &_ptrEncoderCount, int slot, bool _hasIndex,
          volatile uint8_t &_ptrIndexEnable, volatile uint8_t &_ptrIndexLatched,
-         int modifier, int chAPin, int chBPin, int indexPin, bool indexInvert) :
+         int modifier, const std::string& chAPin, const std::string& chBPin,
+         const std::string& indexPin, bool indexInvert) :
 	ptrEncoderCount(&_ptrEncoderCount),
     ptrIndexEnable(&_ptrIndexEnable),
     ptrIndexLatched(&_ptrIndexLatched),
@@ -65,7 +83,14 @@ QEI::QEI(volatile int32_t &_ptrEncoderCount, int slot, bool _hasIndex,
     latched(false),
     offset(0)
 {
+#ifdef HARDWARE_QEI_PIN_NAMES
     hardware_qei = new Hardware_QEI(hasIndex, modifier, chAPin, chBPin, indexPin, indexInvert);
+#else
+    // "GPn" -> n (create() has checked the prefix)
+    auto gpio = [](const std::string& name) { return name.empty() ? -1 : atoi(name.c_str() + 2); };
+    hardware_qei = new Hardware_QEI(hasIndex, modifier, gpio(chAPin), gpio(chBPin),
+                                    hasIndex ? gpio(indexPin) : -1, indexInvert);
+#endif
     hardware_qei->init();
 }
 
