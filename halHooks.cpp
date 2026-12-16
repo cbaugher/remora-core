@@ -26,3 +26,5 @@ REMORA_WEAK bool hal_set_pin_drive(const std::string&, int)
 {
     return false;
 }
+
+REMORA_WEAK void hal_register_safe_level(const std::string&, bool) {}

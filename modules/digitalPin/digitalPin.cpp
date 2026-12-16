@@ -1,5 +1,6 @@
 #include "digitalPin.h"
 #include "../moduleConfig.h"
+#include "../../halHooks.h"
 
 using namespace ModuleConfig;
 
@@ -19,6 +20,9 @@ std::shared_ptr<Module> DigitalPin::create(const JsonObject& config, Remora* ins
 	volatile uint32_t* ptrData = isOutput ? &instance->getRxData()->outputs : &instance->getTxData()->inputs;
 
 	printf("Creating DigitalPin module: Mode=%s, Pin=%s, Data Bit=%d%s\n", mode, pin, dataBit, inv ? ", inverted" : "");
+	if (isOutput && pin[0] != '\0') {
+		hal_register_safe_level(pin, inv);   // the "off" level
+	}
 	return std::make_unique<DigitalPin>(*ptrData, isOutput ? OUTPUT : INPUT, pin, dataBit, inv, mod, instance->getOutputsSafe());
 }
 
