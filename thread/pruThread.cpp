@@ -73,9 +73,16 @@ void pruThread::stopThread()
     timerPtr->stopTimer();
 }
 
+// Runs in the thread's timer ISR on every tick.  The flags are read relaxed:
+// an acquire load is a DMB on Cortex-M, and a DMB here waits for the timer
+// ISR's own status-flag write to reach the peripheral (about 100 CPU cycles
+// on the i.MX RT1062), which a relaxed load lets the module code overlap.
+// Nothing is published through these flags: they only gate the tick, and a
+// change made from thread mode (or the other core) is seen on a later tick.
 bool pruThread::update()
 {
-    if (!isRunning() || isPaused()) return true;
+    if (!threadRunning.load(std::memory_order_relaxed) ||
+        threadPaused.load(std::memory_order_relaxed)) return true;
     return executeModules();
 }
 
